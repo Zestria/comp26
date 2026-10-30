@@ -38,75 +38,82 @@ type reg =
   | S10
   | S11
 
+type virtual_register = int
+
+type operand =
+  | Virt of virtual_register
+  | Phys of reg
+  | Spill of int
+
 type instr =
   (* Loads *)
-  | LB of reg * reg * int
-  | LH of reg * reg * int
-  | LW of reg * reg * int
-  | LD of reg * reg * int
-  | LBU of reg * reg * int
-  | LHU of reg * reg * int
-  | LWU of reg * reg * int
+  | LB of operand * operand * int
+  | LH of operand * operand * int
+  | LW of operand * operand * int
+  | LD of operand * operand * int
+  | LBU of operand * operand * int
+  | LHU of operand * operand * int
+  | LWU of operand * operand * int
   (* Stores *)
-  | SB of reg * reg * int
-  | SH of reg * reg * int
-  | SW of reg * reg * int
-  | SD of reg * reg * int
+  | SB of operand * operand * int
+  | SH of operand * operand * int
+  | SW of operand * operand * int
+  | SD of operand * operand * int
   (* Immediate arithmetic *)
-  | ADDI of reg * reg * int
-  | SLTI of reg * reg * int
-  | SLTIU of reg * reg * int
-  | XORI of reg * reg * int
-  | ORI of reg * reg * int
-  | ANDI of reg * reg * int
-  | SLLI of reg * reg * int
-  | SRLI of reg * reg * int
-  | SRAI of reg * reg * int
+  | ADDI of operand * operand * int
+  | SLTI of operand * operand * int
+  | SLTIU of operand * operand * int
+  | XORI of operand * operand * int
+  | ORI of operand * operand * int
+  | ANDI of operand * operand * int
+  | SLLI of operand * operand * int
+  | SRLI of operand * operand * int
+  | SRAI of operand * operand * int
   (* Register arithmetic *)
-  | ADD of reg * reg * reg
-  | SUB of reg * reg * reg
-  | SLL of reg * reg * reg
-  | SLT of reg * reg * reg
-  | SLTU of reg * reg * reg
-  | XOR of reg * reg * reg
-  | SRL of reg * reg * reg
-  | SRA of reg * reg * reg
-  | OR of reg * reg * reg
-  | AND of reg * reg * reg
+  | ADD of operand * operand * operand
+  | SUB of operand * operand * operand
+  | SLL of operand * operand * operand
+  | SLT of operand * operand * operand
+  | SLTU of operand * operand * operand
+  | XOR of operand * operand * operand
+  | SRL of operand * operand * operand
+  | SRA of operand * operand * operand
+  | OR of operand * operand * operand
+  | AND of operand * operand * operand
   (* Upper immediate *)
-  | LUI of reg * int
-  | AUIPC of reg * int
+  | LUI of operand * int
+  | AUIPC of operand * int
   (* Control flow *)
-  | JAL of reg * string
-  | JALR of reg * reg * int
-  | BEQ of reg * reg * string
-  | BNE of reg * reg * string
-  | BLT of reg * reg * string
-  | BGE of reg * reg * string
-  | BLTU of reg * reg * string
-  | BGEU of reg * reg * string
+  | JAL of operand * string
+  | JALR of operand * operand * int
+  | BEQ of operand * operand * string
+  | BNE of operand * operand * string
+  | BLT of operand * operand * string
+  | BGE of operand * operand * string
+  | BLTU of operand * operand * string
+  | BGEU of operand * operand * string
   (* We are going to assume that M extension is on target machine *)
-  | MUL of reg * reg * reg
-  | MULH of reg * reg * reg
-  | MULHSU of reg * reg * reg
-  | MULHU of reg * reg * reg
-  | DIV of reg * reg * reg
-  | DIVU of reg * reg * reg
-  | REM of reg * reg * reg
-  | REMU of reg * reg * reg
+  | MUL of operand * operand * operand
+  | MULH of operand * operand * operand
+  | MULHSU of operand * operand * operand
+  | MULHU of operand * operand * operand
+  | DIV of operand * operand * operand
+  | DIVU of operand * operand * operand
+  | REM of operand * operand * operand
+  | REMU of operand * operand * operand
   (* RV64 word operations *)
-  | ADDIW of reg * reg * int
-  | ADDW of reg * reg * reg
-  | SUBW of reg * reg * reg
-  | SLLW of reg * reg * reg
-  | SRLW of reg * reg * reg
-  | SRAW of reg * reg * reg
+  | ADDIW of operand * operand * int
+  | ADDW of operand * operand * operand
+  | SUBW of operand * operand * operand
+  | SLLW of operand * operand * operand
+  | SRLW of operand * operand * operand
+  | SRAW of operand * operand * operand
   (* ecall *)
   | ECALL
   (* Pseudoinstructions *)
-  | MV of reg * reg
-  | LI of reg * int
-  | LA of reg * string
+  | MV of operand * operand
+  | LI of operand * int
+  | LA of operand * string
   | CALL of string
   | NOP
   | RET

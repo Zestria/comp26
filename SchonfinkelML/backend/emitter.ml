@@ -12,7 +12,7 @@ module Anf = SchonfinkelML_middleend.Anf
 module SMap = Map.Make (String)
 
 type symbol_entry =
-  | Reg of reg
+  | Reg of operand
   | Function of int
 
 type item =
@@ -99,7 +99,7 @@ module Monad = struct
   let alloc () =
     fun state ->
     let n = state.reg_counter in
-    Ok (List.nth Allocator.registers n, { state with reg_counter = n + 1 })
+    Ok (Virt n, { state with reg_counter = n + 1 })
   ;;
 
   let rec map_m f = function
@@ -155,13 +155,16 @@ let get_rtl anf =
          return reg
        | None -> error Symbol_table_error)
   in
+  let caller_saved_operands = List.map (fun r -> Phys r) caller_saved in
   let live_caller_saved env dst =
     SMap.fold
       (fun _ entry acc ->
          match entry with
          | Reg r
-           when r <> dst && r <> RA && List.mem r caller_saved && not (List.mem r acc) ->
-           r :: acc
+           when r <> dst
+                && r <> Phys RA
+                && List.mem r caller_saved_operands
+                && not (List.mem r acc) -> r :: acc
          | _ -> acc)
       env
       []
@@ -169,23 +172,20 @@ let get_rtl anf =
   let compile_call env dst f args =
     let* arg_regs = map_m (materialize env) args in
     let saved = live_caller_saved env dst in
-    (* Frame layout: staged arguments at 0.., then saved registers. Staging
-       avoids the swap hazard when two arguments sit in registers that the
-       A-register loading order would exchange. *)
     let args_bytes = 8 * List.length args in
     let frame = align16 (args_bytes + (8 * List.length saved)) in
-    let* () = emit (addi SP SP (-frame)) in
-    let* () = iteri_m (fun i r -> emit (sd r SP (8 * i))) arg_regs in
-    let* () = iteri_m (fun j r -> emit (sd r SP (args_bytes + (8 * j)))) saved in
-    let* () = iteri_m (fun i _ -> emit (ld (List.nth arg_registers i) SP (8 * i))) args in
+    let* () = emit (addi (Phys SP) (Phys SP) (-frame)) in
+    let* () = iteri_m (fun i r -> emit (sd r (Phys SP) (8 * i))) arg_regs in
+    let* () = iteri_m (fun j r -> emit (sd r (Phys SP) (args_bytes + (8 * j)))) saved in
+    let* () =
+      iteri_m
+        (fun i _ -> emit (ld (Phys (List.nth arg_registers i)) (Phys SP) (8 * i)))
+        args
+    in
     let* () = emit (call f) in
-    (* Move the result out of A0 before restoring saved registers: restore
-       may overwrite A0 if it held a named value (e.g. a function parameter
-       used as a call argument). dst is excluded from [saved], so it survives
-       restore. *)
-    let* () = if dst = A0 then return () else emit (mv dst A0) in
-    let* () = iteri_m (fun j r -> emit (ld r SP (args_bytes + (8 * j)))) saved in
-    let* () = emit (addi SP SP frame) in
+    let* () = if dst = Phys A0 then return () else emit (mv dst (Phys A0)) in
+    let* () = iteri_m (fun j r -> emit (ld r (Phys SP) (args_bytes + (8 * j)))) saved in
+    let* () = emit (addi (Phys SP) (Phys SP) frame) in
     return ()
   in
   let compile_mk_closure env dst f arity args =
@@ -193,56 +193,51 @@ let get_rtl anf =
     let saved = live_caller_saved env dst in
     let caps_bytes = 16 * List.length caps in
     let frame = align16 (caps_bytes + (8 * List.length saved)) in
-    let* () = emit (addi SP SP (-frame)) in
+    let* () = emit (addi (Phys SP) (Phys SP) (-frame)) in
     let* () =
       iteri_m
         (fun i r ->
-           (* is_ref = 0: no type info at this stage, so the GC does not trace
-              captures. Safe while the heap stays under the collection threshold. *)
-           let* () = emit (sd Zero SP (16 * i)) in
-           emit (sd r SP ((16 * i) + 8)))
+           let* () = emit (sd (Phys Zero) (Phys SP) (16 * i)) in
+           emit (sd r (Phys SP) ((16 * i) + 8)))
         caps
     in
-    let* () = iteri_m (fun j r -> emit (sd r SP (caps_bytes + (8 * j)))) saved in
-    let* () = emit (la A0 f) in
-    let* () = emit (li A1 arity) in
-    let* () = emit (li A2 (List.length caps)) in
-    let* () = emit (mv A3 SP) in
+    let* () = iteri_m (fun j r -> emit (sd r (Phys SP) (caps_bytes + (8 * j)))) saved in
+    let* () = emit (la (Phys A0) f) in
+    let* () = emit (li (Phys A1) arity) in
+    let* () = emit (li (Phys A2) (List.length caps)) in
+    let* () = emit (mv (Phys A3) (Phys SP)) in
     let* () = emit (call "schoml_closure_make") in
-    let* () = if dst = A0 then return () else emit (mv dst A0) in
-    let* () = iteri_m (fun j r -> emit (ld r SP (caps_bytes + (8 * j)))) saved in
-    emit (addi SP SP frame)
+    let* () = if dst = Phys A0 then return () else emit (mv dst (Phys A0)) in
+    let* () = iteri_m (fun j r -> emit (ld r (Phys SP) (caps_bytes + (8 * j)))) saved in
+    emit (addi (Phys SP) (Phys SP) frame)
   in
   let compile_apply_closure env dst f args =
     let n = List.length args in
     if n > 2
     then error (Unsupported "apply with more than 2 arguments")
     else
-      (* Stage f and the arguments on the stack (no register swaps), save
-         live caller-saved registers, then call the runtime entry point. *)
       let* f_reg = materialize env f in
       let* arg_regs = map_m (materialize env) args in
       let saved = live_caller_saved env dst in
       let args_bytes = 8 * (1 + n) in
       let frame = align16 (args_bytes + (8 * List.length saved)) in
-      let* () = emit (addi SP SP (-frame)) in
-      let* () = emit (sd f_reg SP 0) in
-      let* () = iteri_m (fun i r -> emit (sd r SP (8 * (i + 1)))) arg_regs in
-      let* () = iteri_m (fun j r -> emit (sd r SP (args_bytes + (8 * j)))) saved in
-      let* () = emit (ld A0 SP 0) in
+      let* () = emit (addi (Phys SP) (Phys SP) (-frame)) in
+      let* () = emit (sd f_reg (Phys SP) 0) in
+      let* () = iteri_m (fun i r -> emit (sd r (Phys SP) (8 * (i + 1)))) arg_regs in
+      let* () = iteri_m (fun j r -> emit (sd r (Phys SP) (args_bytes + (8 * j)))) saved in
+      let* () = emit (ld (Phys A0) (Phys SP) 0) in
       let* () =
         iteri_m
-          (fun i _ -> emit (ld (List.nth arg_registers (i + 1)) SP (8 * (i + 1))))
+          (fun i _ ->
+             emit (ld (Phys (List.nth arg_registers (i + 1))) (Phys SP) (8 * (i + 1))))
           args
       in
       let* () =
         emit (call (if n = 1 then "schoml_closure_apply1" else "schoml_closure_apply2"))
       in
-      (* Move the result out of A0 before restoring, same reasoning as
-         compile_call. *)
-      let* () = if dst = A0 then return () else emit (mv dst A0) in
-      let* () = iteri_m (fun j r -> emit (ld r SP (args_bytes + (8 * j)))) saved in
-      let* () = emit (addi SP SP frame) in
+      let* () = if dst = Phys A0 then return () else emit (mv dst (Phys A0)) in
+      let* () = iteri_m (fun j r -> emit (ld r (Phys SP) (args_bytes + (8 * j)))) saved in
+      let* () = emit (addi (Phys SP) (Phys SP) frame) in
       return ()
   in
   let compile_binop env dst op lhs rhs =
@@ -265,7 +260,7 @@ let get_rtl anf =
       emit (sltiu dst dst 1)
     | "<>" ->
       let* () = emit (xor dst rs1 rs2) in
-      emit (sltu dst Zero dst)
+      emit (sltu dst (Phys Zero) dst)
     | "<" -> emit (slt dst rs1 rs2)
     | ">" -> emit (slt dst rs2 rs1)
     | "<=" ->
@@ -293,20 +288,20 @@ let get_rtl anf =
       let env = SMap.add name (Function count) env in
       let new_env =
         List.fold_left
-          (fun env (var, reg) -> SMap.add var (Reg reg) env)
+          (fun env (var, reg) -> SMap.add var (Reg (Phys reg)) env)
           env
           (combine (List.rev vars) arg_registers)
       in
       let* () =
         function_
           name
-          (let* () = emit (addi SP SP (-16)) in
-           let* () = emit (sd RA SP 8) in
-           let* () = emit (sd S0 SP 0) in
-           let* () = compile_aexpr new_env A0 func_body in
-           let* () = emit (ld S0 SP 0) in
-           let* () = emit (ld RA SP 8) in
-           let* () = emit (addi SP SP 16) in
+          (let* () = emit (addi (Phys SP) (Phys SP) (-16)) in
+           let* () = emit (sd (Phys RA) (Phys SP) 8) in
+           let* () = emit (sd (Phys S0) (Phys SP) 0) in
+           let* () = compile_aexpr new_env (Phys A0) func_body in
+           let* () = emit (ld (Phys S0) (Phys SP) 0) in
+           let* () = emit (ld (Phys RA) (Phys SP) 8) in
+           let* () = emit (addi (Phys SP) (Phys SP) 16) in
            emit ret)
       in
       compile_aexpr env dst body
@@ -324,9 +319,9 @@ let get_rtl anf =
       let* cond_reg = materialize env cond in
       let* else_lbl = fresh_label "if_else" in
       let* end_lbl = fresh_label "if_end" in
-      let* () = emit (beq cond_reg Zero else_lbl) in
+      let* () = emit (beq cond_reg (Phys Zero) else_lbl) in
       let* () = compile_aexpr env dst then_branch in
-      let* () = emit (jal Zero end_lbl) in
+      let* () = emit (jal (Phys Zero) end_lbl) in
       let* () = label else_lbl in
       let* () = compile_aexpr env dst else_branch in
       let* () = label end_lbl in
@@ -350,8 +345,8 @@ let get_rtl anf =
   let env = SMap.empty in
   (let* dst = alloc () in
    let* () = compile_aexpr env dst anf in
-   let* () = emit (li A7 94) in
-   let* () = emit (mv A0 Zero) in
+   let* () = emit (li (Phys A7) 94) in
+   let* () = emit (mv (Phys A0) (Phys Zero)) in
    emit ecall)
   |> run
 ;;
