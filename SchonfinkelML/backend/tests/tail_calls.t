@@ -56,3 +56,17 @@ Non-tail calls still return normally, including calls to non-recursive known fun
   $ riscv64-linux-gnu-gcc -nostartfiles ordinary.o runtime.o gc.o tuple.o closure.o -o ordinary.exe
   $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./ordinary.exe
   211
+
+Functions that capture local values still retain their captures.
+
+  $ cat > captured.ml <<'EOF'
+  > let delta = 5 in
+  > let add = fun x -> x + delta in
+  > let rec run n = if n = 0 then add n else run (n - 1) in
+  > print_int (run 3)
+  > EOF
+  $ ../../compiler.exe captured.ml > captured.S
+  $ riscv64-linux-gnu-as -march=rv64gc captured.S -o captured.o
+  $ riscv64-linux-gnu-gcc -nostartfiles captured.o runtime.o gc.o tuple.o closure.o -o captured.exe
+  $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./captured.exe
+  5
