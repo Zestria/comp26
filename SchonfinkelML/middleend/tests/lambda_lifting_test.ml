@@ -143,11 +143,9 @@ let%expect_test "cps factorial" =
   [%expect
     {|
     let lift1 = fun k -> fun n -> fun acc -> (k (n * acc)) in
-      let lift2 = fun x -> x in
-        let rec fact =
-          fun n -> fun k -> if n = 0 then (k 1) else
-                              ((fact (n - 1)) ((lift1 k) n))
-          in ((fact 5) lift2)
+      let rec fact =
+        fun n -> fun k -> if n = 0 then (k 1) else ((fact (n - 1)) ((lift1 k) n))
+        in let lift2 = fun x -> x in ((fact 5) lift2)
     |}]
 ;;
 
@@ -158,11 +156,10 @@ let%expect_test "cps fibonacci" =
     let lift1 = fun k -> fun x -> fun y -> (k (x + y)) in
       let lift2 =
         fun fib -> fun k -> fun n -> fun x -> ((fib (n - 2)) ((lift1 k) x)) in
-        let lift3 = fun x_1 -> x_1 in
-          let rec fib =
-            fun n -> fun k -> if n < 2 then (k n) else
-                                ((fib (n - 1)) (((lift2 fib) k) n))
-            in ((fib 6) lift3)
+        let rec fib =
+          fun n -> fun k -> if n < 2 then (k n) else
+                              ((fib (n - 1)) (((lift2 fib) k) n))
+          in let lift3 = fun x_1 -> x_1 in ((fib 6) lift3)
     |}]
 ;;
 

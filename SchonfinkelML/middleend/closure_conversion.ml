@@ -115,8 +115,13 @@ let rec convert ctx naming = function
        let wrapper = apply_names (Ident clo) fvs in
        naming, Let (NotRecursive, clo, extended, wrapper))
   | Let (NotRecursive, x, e1, e2) ->
+    let params, _ = collect_abstr e1 in
+    let known_function = params <> [] && StringSet.is_empty (fv ctx e1) in
     let naming, e1 = convert ctx naming e1 in
-    let naming, e2 = convert ctx naming e2 in
+    let rest_ctx =
+      if known_function then { ctx with globals = StringSet.add x ctx.globals } else ctx
+    in
+    let naming, e2 = convert rest_ctx naming e2 in
     naming, Let (NotRecursive, x, e1, e2)
   | Let (Recursive, f, rhs, rest) ->
     (match collect_abstr rhs with
@@ -133,7 +138,8 @@ let rec convert ctx naming = function
        let closed = build_abstr (fvs @ params) body in
        (match fvs with
         | [] ->
-          let naming, rest = convert ctx naming rest in
+          let rest_ctx = { ctx with globals = StringSet.add f ctx.globals } in
+          let naming, rest = convert rest_ctx naming rest in
           naming, Let (Recursive, f, closed, rest)
         | _ :: _ ->
           let clo, naming = Names.gensym naming ~prefix:"clo_" () in

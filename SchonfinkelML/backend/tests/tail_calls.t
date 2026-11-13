@@ -23,11 +23,36 @@ The non-tail call also checks preservation of the caller's live values.
   >   let d = c + 1 in let e = d + 1 in let f = e + 1 in
   >   if n = 0 then f else small (n - 1)
   > in
+  > let rec small2 n = large n in
+  > let rec keeper n =
+  >   let a = n + 1 in let b = a + 1 in let c = b + 1 in
+  >   let d = c + 1 in let e = d + 1 in
+  >   let answer = large n in answer + e
+  > in
   > let x = large 0 in
-  > print_int (x + large 100)
+  > let y = keeper 0 in
+  > print_int (x + small2 100001 + y)
   > EOF
   $ ../../compiler.exe frames.ml > frames.S
+  $ small_frame=$(awk '/^small2:/{getline; print -$4}' frames.S)
+  $ large_frame=$(awk '/^large:/{getline; print -$4}' frames.S)
+  $ test "$small_frame" -lt "$large_frame"
+  $ sed -n '/^large:/,/^small2:/p' frames.S | grep -q "la t0, small$"
+  $ sed -n '/^small2:/,/^keeper:/p' frames.S | grep -q "la t0, large$"
   $ riscv64-linux-gnu-as -march=rv64gc frames.S -o frames.o
   $ riscv64-linux-gnu-gcc -nostartfiles frames.o runtime.o gc.o tuple.o closure.o -o frames.exe
-  $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./frames.exe
-  48
+  $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./frames.exe)
+  59
+
+Non-tail calls still return normally, including calls to non-recursive known functions.
+
+  $ cat > ordinary.ml <<'EOF'
+  > let add1 = fun x -> x + 1 in
+  > let rec sum n = if n = 0 then add1 n else n + sum (n - 1) in
+  > print_int (sum 20)
+  > EOF
+  $ ../../compiler.exe ordinary.ml > ordinary.S
+  $ riscv64-linux-gnu-as -march=rv64gc ordinary.S -o ordinary.o
+  $ riscv64-linux-gnu-gcc -nostartfiles ordinary.o runtime.o gc.o tuple.o closure.o -o ordinary.exe
+  $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./ordinary.exe
+  211

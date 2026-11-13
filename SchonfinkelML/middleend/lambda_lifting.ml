@@ -57,14 +57,16 @@ let rec lift_expr st = function
     { naming; defs = (NotRecursive, name, def) :: st.defs }, Ident name
   | Let (Recursive, f, rhs0, rest) ->
     let st, rhs = lift_chain st rhs0 in
-    let st, rest = lift_expr st rest in
     (match rhs0 with
      | Abstr _ ->
        (* The chain is closed (closure conversion guarantees it) and its name
           stays bound inside the binding, so the whole [let rec] can be floated
           to the front of the expression. *)
-       { st with defs = (Recursive, f, rhs) :: st.defs }, rest
-     | _ -> st, Let (Recursive, f, rhs, rest))
+       let st = { st with defs = (Recursive, f, rhs) :: st.defs } in
+       lift_expr st rest
+     | _ ->
+       let st, rest = lift_expr st rest in
+       st, Let (Recursive, f, rhs, rest))
   | Let (NotRecursive, x, rhs0, rest) ->
     (* A right-hand side that becomes an abstraction is lifted; the binding that
        closure conversion introduced for it only names the lifted function, so
