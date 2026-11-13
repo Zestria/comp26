@@ -1,6 +1,7 @@
 (lang dune 3.24)
 
 (using menhir 3.0)
+
 (name comp26)
 
 (generate_opam_files true)
@@ -75,8 +76,6 @@
    (= "0.16.0"))
   qcheck
   bisect_ppx_ng
-  (llvm
-   (= "18-shared"))
   (ppx_deriving_qcheck
    (= "0.9"))))
 
@@ -137,7 +136,7 @@
   (uri "git+ssh://ssh.sourcecraft.dev/shrexer06/comp26.git"))
  (homepage "https://sourcecraft.dev/shrexer06/comp26")
  (documentation
-    "https://sourcecraft.dev/shrexer06/comp26/browse/BogdanKharisovPolMuzhskoyGorodNizhnevartovskML/README.md?rev=frontend")
+  "https://sourcecraft.dev/shrexer06/comp26/browse/BogdanKharisovPolMuzhskoyGorodNizhnevartovskML/README.md?rev=frontend")
  (depends
   ocaml
   dune
@@ -172,20 +171,17 @@
 
 (package
  (name MyLittleML)
- (synopsis "A small compiler")
+ (synopsis "An OCaml-subset compiler targeting RISC-V 64")
  (authors "Dmitrii Kuznetsov <dmitrvlkuznetsov@gmail.com>")
  (maintainers "Dmitrii Kuznetsov <dmitrvlkuznetsov@gmail.com>")
  (license LGPL-3.0-or-later)
  (depends
-  ocaml
+  (ocaml (>= 4.14))
   dune
   menhir
-  (angstrom
-   (= "0.16.0"))
-  qcheck
-  bisect_ppx_ng
-  (llvm
-   (= "18-shared"))
-  ppx_deriving_qcheck))
+  ppx_deriving
+  (qcheck :with-test)
+  (ppx_deriving_qcheck :with-test)))
+
 
 ; See the complete stanza docs at https://dune.readthedocs.io/en/stable/reference/dune-project/index.html

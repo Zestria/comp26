@@ -1,18 +1,25 @@
-(library
- (name BDSMl)
- (public_name BDSMl)
- (wrapped false)
- (libraries
-  llvm
-  llvm.analysis
-  llvm.executionengine
-  ;
-  )
- (instrumentation
-  (backend bisect_ppx_ng)))
-
 (cram
  (package BDSMl)
  (deps
-  runtime.c
+  cli_input.ml
+  closure_input.ml
+  fac_cps.ml
+  fib_cps.ml
+  nested_functions.ml
+  shadowing.ml
+  short_circuit.ml
+  if_argument.ml
+  recursive_capture.ml
+  evaluation_order.ml
+  recursive_initializer.ml
+  check_stages.sh
+  check_riscv.sh
+  ../test/riscv/programs/print_int.ml
+  ../test/riscv/programs/fac_cps.ml
+  ../test/riscv/programs/fib_cps.ml
+  ../runtime/runtime.h
+  ../runtime/closures/closures.c
+  ../runtime/closures/apply.S
+  ../runtime/io/print_int.c
+  ../runtime/errors.c
   %{exe:../compiler.exe}))
