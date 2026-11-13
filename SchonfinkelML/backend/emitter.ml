@@ -86,8 +86,10 @@ module Monad = struct
         let function_code = List.rev compiled_state.current_rev in
         Ok
           ( ()
-          , { state with functions_rev = function_code :: compiled_state.functions_rev }
-          ))
+          , { state with
+              functions_rev = function_code :: compiled_state.functions_rev
+            ; fresh_counter = compiled_state.fresh_counter
+            } ))
   ;;
 
   let run (program : unit t) : (item list, error) result =
@@ -362,6 +364,27 @@ let get_rtl anf =
     let* () = emit (ld (Phys RA) (Phys SP) (size - 8)) in
     emit (addi (Phys SP) (Phys SP) size)
   in
+  let compile_tail_call env f args =
+    let staging_size = align16 (8 * List.length args) in
+    let* () = emit (addi (Phys SP) (Phys SP) (-staging_size)) in
+    let* () =
+      iteri_m
+        (fun i arg ->
+           let* operand = materialize (Phys T0) env arg in
+           emit (sd operand (Phys SP) (8 * i)))
+        args
+    in
+    let* () =
+      iteri_m
+        (fun i _ -> emit (ld (Phys (List.nth arg_registers i)) (Phys SP) (8 * i)))
+        args
+    in
+    let* () = emit (addi (Phys SP) (Phys SP) staging_size) in
+    let* frame = current_frame in
+    let* () = emit_epilogue frame in
+    let* () = emit (la (Phys T0) f) in
+    emit (jalr (Phys Zero) (Phys T0) 0)
+  in
   let start_frame (frame : Regalloc.allocation) =
     let size = align16 (8 * frame.slots) in
     if size = 0
@@ -370,7 +393,7 @@ let get_rtl anf =
       let* () = emit (addi (Phys SP) (Phys SP) (-size)) in
       emit (mv (Phys S0) (Phys SP))
   in
-  let rec compile_aexpr env dst =
+  let rec compile_aexpr env dst ~tail =
     let open Anf in
     function
     | ALet (_, name, ACExpr (CAbstr (v, rhs)), body)
@@ -396,16 +419,16 @@ let get_rtl anf =
           name
           (let* frame = current_frame in
            let* () = emit_prologue frame in
-           let* () = compile_aexpr new_env (Phys A0) func_body in
+           let* () = compile_aexpr new_env (Phys A0) ~tail:true func_body in
            let* () = emit_epilogue frame in
            emit ret)
       in
-      compile_aexpr env dst body
+      compile_aexpr env dst ~tail body
     | ALet (_, name, rhs, body) ->
       let* reg = alloc name in
       let env = SMap.add name (Reg reg) env in
-      let* () = compile_aexpr env reg rhs in
-      compile_aexpr env dst body
+      let* () = compile_aexpr env reg ~tail:false rhs in
+      compile_aexpr env dst ~tail body
     | ACExpr (CBinop (op, lhs, rhs)) -> compile_binop env dst op lhs rhs
     | ACExpr (CImmExpr imm) ->
       let temp =
@@ -420,10 +443,10 @@ let get_rtl anf =
       let* else_lbl = fresh_label "if_else" in
       let* end_lbl = fresh_label "if_end" in
       let* () = emit (beq cond_reg (Phys Zero) else_lbl) in
-      let* () = compile_aexpr env dst then_branch in
+      let* () = compile_aexpr env dst ~tail then_branch in
       let* () = emit (jal (Phys Zero) end_lbl) in
       let* () = label else_lbl in
-      let* () = compile_aexpr env dst else_branch in
+      let* () = compile_aexpr env dst ~tail else_branch in
       let* () = label end_lbl in
       return ()
     | ACExpr (CAbstr (v, body)) -> error (Unsupported "closures")
@@ -437,7 +460,8 @@ let get_rtl anf =
         | _ -> None
       in
       (match Closures.classify ~arity_of head (List.length args) with
-       | Closures.Direct f -> compile_call env dst f args
+       | Closures.Direct f ->
+         if tail then compile_tail_call env f args else compile_call env dst f args
        | Closures.Partial (f, arity) -> compile_mk_closure env dst f arity args
        | Closures.Over _ -> error (Unsupported "over-application")
        | Closures.Unknown -> compile_apply_closure env dst head args)
@@ -446,7 +470,7 @@ let get_rtl anf =
   (let* () = allocate_registers anf in
    let* frame = current_frame in
    let* () = start_frame frame in
-   let* () = compile_aexpr env (Phys T0) anf in
+   let* () = compile_aexpr env (Phys T0) ~tail:false anf in
    let* () = emit (li (Phys A7) 94) in
    let* () = emit (mv (Phys A0) (Phys Zero)) in
    emit ecall)
