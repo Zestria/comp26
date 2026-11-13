@@ -45,3 +45,13 @@ dune exec -p SchonfinkelML SchonfinkelML/compiler.exe -- --stop-after anf <input
 
 The result goes to stdout by default; `-o <file>` writes it to a file and
 `-o -` explicitly selects stdout.
+
+## Tail calls
+
+Fully applied calls to known functions in tail position reuse the caller's
+return address. Before the jump, the compiler restores the caller's saved
+registers and releases its frame; the callee then creates its own frame. This
+works regardless of which frame is larger. Arguments are staged before the
+jump, including when their registers need to be swapped.
+
+Calls through function values and closures are not covered by this optimization.
