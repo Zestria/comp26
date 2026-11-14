@@ -8,10 +8,10 @@
 
 module Ast = MLate_frontend.Ast
 module Topdown = MLate_frontend.Topdown
-module Parse = MLate_frontend.Parse
+module Bottomup = MLate_frontend.Bottomup
 open Ast
 
-let parsers = [ "Angstrom", Topdown.parse; "Menhir", Parse.parse ]
+let parsers = [ "Angstrom", Topdown.parse; "Menhir", Bottomup.parse ]
 
 let check name expected source =
   List.iter
@@ -178,10 +178,10 @@ let () =
     ; "trailing junk", "let x=1 @"
     ; "unfinished next declaration", "let x=1 let y="
     ];
-  (match Parse.parse "let x=1\nlet y=@" with
+  (match Bottomup.parse "let x=1\nlet y=@" with
    | Error (`Parsing_error "line 2, column 7: unexpected character '@'") -> ()
    | _ -> failwith "lexer error location");
-  match Parse.parse "let x=1\nlet y=(1" with
+  match Bottomup.parse "let x=1\nlet y=(1" with
   | Error (`Parsing_error "line 2, column 9: unexpected end of input") -> ()
   | _ -> failwith "parser error location"
 ;;
