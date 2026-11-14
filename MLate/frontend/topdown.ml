@@ -165,7 +165,7 @@ let parse_with ~glued_keywords str =
   let program = if glued_keywords then glued_program else program in
   match Angstrom.parse_string (spaces *> program) ~consume:Angstrom.Consume.All str with
   | Result.Ok x -> Result.Ok x
-  | Error er -> Result.Error (`Parsing_error er)
+  | Error _ -> Result.Error (`Parsing_error ": parsing error")
 ;;
 
 let parse = parse_with ~glued_keywords:false
