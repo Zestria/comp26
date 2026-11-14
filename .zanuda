@@ -16,3 +16,5 @@ forward mutability_check ignore SchonfinkelML/frontend/top_down_parser/parser.ml
 forward mutability_check ignore SchonfinkelML/bench/gen_benchmarks.ml,SchonfinkelML/bench/gen_benchmarks.mli
 ignore MyLittleML/lib/frontend/parser.ml
 ignore MyLittleML/lib/frontend/parser.mli
+ignore MLate/frontend/parser.ml
+ignore MLate/frontend/parser.mli

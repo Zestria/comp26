@@ -57,7 +57,7 @@ let average_seconds parse source =
 let benchmark blocks =
   let source = corpus blocks in
   let ll = MLate_frontend.Topdown.parse in
-  let lr = MLate_frontend.Parse.parse in
+  let lr = MLate_frontend.Bottomup.parse in
   let* ll_ast = parse_result ll source in
   let* lr_ast = parse_result lr source in
   if List.length ll_ast <> blocks * 4 || ll_ast <> lr_ast

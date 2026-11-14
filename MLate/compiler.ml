@@ -123,7 +123,7 @@ let frontend args =
          match options.parser with
          | Topdown ->
            MLate_frontend.Topdown.parse_with ~glued_keywords:options.glued_keywords source
-         | Menhir -> MLate_frontend.Parse.parse source
+         | Menhir -> MLate_frontend.Bottomup.parse source
        in
        match parsed with
        | Ok program ->

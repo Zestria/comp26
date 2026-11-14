@@ -113,7 +113,7 @@ let () =
             arbitrary_program
             (fun ast -> parse (print_program ast) = Ok ast))
        [ "Angstrom", MLate_frontend.Topdown.parse
-       ; "Menhir", MLate_frontend.Parse.parse
+       ; "Menhir", MLate_frontend.Bottomup.parse
        ; "Angstrom (glued)", MLate_frontend.Topdown.parse_with ~glued_keywords:true
        ])
 ;;
