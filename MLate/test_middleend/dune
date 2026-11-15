@@ -1,0 +1,6 @@
+(test
+ (name test_anf)
+ (modules test_anf)
+ (package MLate)
+ (libraries MLate_frontend MLate_middleend))
+

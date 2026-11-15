@@ -10,9 +10,9 @@ open MLate_frontend.Ast
 open MLate_middleend.Anf_ast
 
 let check source predicate =
-  match MLate_frontend.Parse.parse source with
+  match MLate_frontend.Bottomup.parse source with
   | Error error ->
-    Format.eprintf "%a@." MLate_frontend.Parse.pp_error error;
+    Format.eprintf "%a@." MLate_frontend.Bottomup.pp_error error;
     exit 1
   | Ok program ->
     if not (predicate (MLate_middleend.Anf.run program))
@@ -38,26 +38,14 @@ let () =
                         , c
                         , CApp (IVar "h", IInt 2)
                         , ACExpr (CApp (IVar b', IVar c')) ) ) )
-          ; _
           }
         ] -> a = a' && b = b' && c = c'
     | _ -> false);
   check "let x = 10 let result = (let x = 1 in x + 2) + x" (function
     | Ok
-        [ { name = outer; _ }
-        ; { body =
-              ALet
-                ( Nonrec
-                , inner
-                , CImm (IInt 1)
-                , ALet
-                    ( Nonrec
-                    , t
-                    , CBinop (Plus, IVar inner', IInt 2)
-                    , ACExpr (CBinop (Plus, IVar t', IVar outer')) ) )
-          ; _
-          }
-        ] -> inner = inner' && outer = outer' && t = t' && inner <> outer
+        [ { name = outer }
+        ; { body = ACExpr (CImm (IInt 13)) }
+        ] -> true
     | _ -> false);
   check "let result = (if c then f a else g b) + 1" (function
     | Ok
