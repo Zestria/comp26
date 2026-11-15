@@ -7,30 +7,9 @@
 [@@@ocaml.text "/*"]
 
 module Ast = MLate_frontend.Ast
+module Free_vars = Free_vars
 module Names = Set.Make (String)
 open Anf_ast
-
-(* Collect free names to detect unused bindings. *)
-let free_atom = function
-  | IInt _ -> Names.empty
-  | IVar name -> Names.singleton name
-;;
-
-let rec free_computation = function
-  | CImm atom -> free_atom atom
-  | CBinop (_, left, right) | CApp (left, right) ->
-    Names.union (free_atom left) (free_atom right)
-  | CFun (parameter, body) -> Names.remove parameter (free_body body)
-  | CIf (condition, yes, no) ->
-    Names.union (free_atom condition) (Names.union (free_body yes) (free_body no))
-
-and free_body = function
-  | ACExpr value -> free_computation value
-  | ALet (flag, name, value, body) ->
-    let used = free_computation value in
-    let used = if flag = Ast.Rec then Names.remove name used else used in
-    Names.union used (Names.remove name (free_body body))
-;;
 
 (* All current integer operators terminate without effects or exceptions.
    A function body is deferred; a call may have effects or fail to terminate. *)
@@ -45,7 +24,7 @@ and safe_body = function
 ;;
 
 let make_let flag name value body =
-  if (not (Names.mem name (free_body body))) && safe_computation value
+  if (not (Names.mem name (Free_vars.expression body))) && safe_computation value
   then body
   else (
     match body with

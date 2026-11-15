@@ -2,6 +2,7 @@
  (name MLate_frontend)
  (public_name MLate.frontend)
  (modules ast topdown lexer parser bottomup)
+ (modules_without_implementation ast)
  (libraries angstrom))
 
 (menhir

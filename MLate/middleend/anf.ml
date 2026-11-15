@@ -27,35 +27,25 @@ let rec names used = function
     names (names (Names.add binding.name used) binding.value) body
 ;;
 
-(** Simplify [let x = value in x] without removing or duplicating [value]. *)
-let bind flag name value = function
-  | ACExpr (CImm (IVar result)) when flag = Ast.Nonrec && name = result -> ACExpr value
-  | body -> ALet (flag, name, value, body)
-;;
-
 (** Only function definitions are supported on the right of [let rec]. *)
-let check_binding (binding : Ast.binding) =
-  match binding.value with
-  | Ast.Fun _ -> Ok ()
-  | _ when binding.flag = Ast.Nonrec -> Ok ()
-  | _ -> Error ("let rec requires a function: " ^ binding.name)
+let check_binding : Ast.binding -> _ = function
+  | { value = Ast.Fun _ } -> Ok ()
+  | { flag = Ast.Nonrec } -> Ok ()
+  | { name } -> Error ("let rec requires a function: " ^ name)
 ;;
 
-let run program =
+let normalize source =
   let source_names =
     List.fold_left
       (fun used (binding : Ast.binding) ->
          names (Names.add binding.name used) binding.value)
       Names.empty
-      program
+      source
   in
   let rec fresh_name next_id =
     let name = Printf.sprintf "anf%d" next_id in
     if Names.mem name source_names then fresh_name (next_id + 1) else name, next_id + 1
   in
-  (* [env] maps source names to fresh names; [next_id] supplies unique IDs.
-     [continue] receives a computation and builds the rest of the ANF expression.
-     Any lets extracted from [expression] wrap that rest. *)
   let rec normalize env next_id expression k =
     match expression with
     | Ast.Int n -> k (CImm (IInt n)) next_id
@@ -87,7 +77,7 @@ let run program =
       let value_scope = if binding.flag = Ast.Rec then body_scope else env in
       normalize value_scope next_id binding.value (fun value next_id ->
         let* body, next_id = normalize body_scope next_id body k in
-        Ok (bind binding.flag name value body, next_id))
+        Ok (ALet ( binding.flag, name, value, body), next_id))
   (* Operands must be atoms, so name a computation when necessary. *)
   and normalize_atom env next_id expression k =
     normalize env next_id expression (fun value next_id ->
@@ -96,7 +86,7 @@ let run program =
       | _ ->
         let name, next_id = fresh_name next_id in
         let* body, next_id = k (IVar name) next_id in
-        Ok (bind Ast.Nonrec name value body, next_id))
+        Ok (ALet (Ast.Nonrec, name, value, body), next_id))
   (* A complete body returns its final computation directly. *)
   and normalize_term env next_id expression =
     normalize env next_id expression (fun value next_id ->
@@ -112,6 +102,9 @@ let run program =
     let* body, next_id = normalize_term value_scope next_id binding.value in
     Ok (body_scope, next_id, { flag; name; body } :: bindings)
   in
-  let* _, _, bindings = List.fold_left normalize_toplevel (Ok initial_state) program in
+  let* _, _, bindings = List.fold_left normalize_toplevel (Ok initial_state) source in
   Ok (List.rev bindings)
 ;;
+
+let run program =
+  Result.map Simplify.run (normalize program)
