@@ -1,0 +1,6 @@
+(library
+ (name MLate_middleend)
+ (public_name MLate.middleend)
+ (modules anf_ast anf free_vars simplify)
+ (modules_without_implementation anf_ast)
+ (libraries MLate_frontend))
