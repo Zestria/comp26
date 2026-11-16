@@ -64,6 +64,7 @@ type program = structure_item list
 let eletrec v e1 e2 = Let (Recursive, v, e1, e2)
 let elet v e1 e2 = Let (NotRecursive, v, e1, e2)
 let econsti i = Const (LitInt i)
+let eident i = Ident i
 let eunit = Const LitUnit
 let eapp e1 e2 = App (e1, e2)
 let eif e1 e2 e3 = If (e1, e2, e3)

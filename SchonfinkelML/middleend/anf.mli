@@ -1,17 +1,3 @@
-[@@@ocaml.text "/*"]
-
-(** Copyright 2023-2025, Kakadu and contributors *)
-
-(** SPDX-License-Identifier: LGPL-3.0-or-later *)
-
-[@@@ocaml.text "/*"]
-
-open SchonfinkelML_frontend.Common
-
-(** A-normal form: every argument of an application, every condition and every
-    right-hand side of a let-binding is an immediate expression, and every
-    intermediate computation is bound to a fresh name. *)
-
 type immexpr =
   | ImmNum of int
   | ImmId of string
@@ -26,9 +12,7 @@ type cexpr =
   | CAbstr of string * aexpr
 
 and aexpr =
-  (* The right-hand side is an aexpr, not a cexpr: a nested let in the
-     right-hand side of a recursive binding has to stay in scope of the name. *)
-  | ALet of let_flag * string * aexpr * aexpr
+  | ALet of SchonfinkelML_frontend.Common.let_flag * string * aexpr * aexpr
   | ACExpr of cexpr
 
 module VarSet : sig
@@ -84,5 +68,8 @@ end
 val fv_imm : immexpr -> VarSet.t
 val fv_cexpr : cexpr -> VarSet.t
 val fv_aexpr : aexpr -> VarSet.t
-val create_anf : expr -> aexpr
+val pp_cexpr : Format.formatter -> cexpr -> unit
+val pp_aexpr : Format.formatter -> aexpr -> unit
+val pp_immexpr : Format.formatter -> immexpr -> unit
+val create_anf : SchonfinkelML_frontend.Common.expr -> aexpr
 val string_of_aexpr : aexpr -> string

@@ -2,7 +2,14 @@
  (name SchonfinkelML_backend)
  (modules emitter writer common allocator closures)
  (libraries SchonfinkelML_middleend)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect_nobase))
  (package SchonfinkelML))
+
+(env
+ (release
+  (inline_tests enabled)))
 
 (foreign_library
  (archive_name schoml_runtime)

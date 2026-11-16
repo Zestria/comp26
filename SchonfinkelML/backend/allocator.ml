@@ -8,7 +8,6 @@
 
 open Common
 module Anf = SchonfinkelML_middleend.Anf
-open Anf
 
 [@@@zanuda "-mutability_check"]
 
@@ -16,8 +15,10 @@ module SSet = Set.Make (String)
 module SMap = Map.Make (String)
 
 module Allocator = struct
+  open Anf
+
   (*
-    Using the following formulas for liveness analysis:
+    Using the following formulae for liveness analysis:
 
     In(n) = Use(n) \cup (Out(n)\Def(n))
     Out(n) = U_{s \in succ(n)} In(s)
@@ -34,16 +35,62 @@ module Allocator = struct
     }
 
   type block =
+    (* We use aexpr in LetExpr because the blocks are built from ANF,
+       so if there is intermediate variables in aexpr,
+       we just use temp register in codegen *)
     | LetExpr of block_entry * string * aexpr * block
     | IfExpr of block_entry * immexpr * block * block
     | Final of block_entry * cexpr
 
-  (* let pp_entry = fun entry -> *)
-  (*   let {in_live, out_live, use, def} = entry in *)
-  (*   Format.printf "{}" in_live out_live use def *)
+  let pp_entry ppf entry =
+    let pp_set ppf set =
+      let pp_sep ppf () = Format.fprintf ppf ",@ " in
+      Format.fprintf
+        ppf
+        "{@[<hov 2>%a@]}"
+        (Format.pp_print_seq ~pp_sep Format.pp_print_string)
+        (SSet.to_seq set)
+    in
+    Format.fprintf
+      ppf
+      "In: %a; Out: %a; Use: %a; Def: %a\n"
+      pp_set
+      entry.in_live
+      pp_set
+      entry.out_live
+      pp_set
+      entry.use
+      pp_set
+      entry.def
+  ;;
 
-  let pp = function
-    | LetExpr _ | IfExpr _ | Final _ -> ()
+  let rec pp ppf block =
+    match block with
+    | LetExpr (entry, var, aexpr, block) ->
+      Format.fprintf
+        ppf
+        "[Entry: %a; Name: %s; Expr: %a -> \n%a"
+        pp_entry
+        entry
+        var
+        pp_aexpr
+        aexpr
+        pp
+        block
+    | IfExpr (entry, immexpr, block0, block1) ->
+      Format.fprintf
+        ppf
+        "Entry: %a; Expr: %a Then:\n\t %a; Else:\n\t %a\n"
+        pp_entry
+        entry
+        pp_immexpr
+        immexpr
+        pp
+        block0
+        pp
+        block1
+    | Final (entry, cexpr) ->
+      Format.fprintf ppf "Entry: %a; Expr: %a\n" pp_entry entry pp_cexpr cexpr
   ;;
 
   let vars_of_immexpr = function
@@ -65,9 +112,9 @@ module Allocator = struct
 
   let rec analyze_aexpr = function
     | ALet (flag, name, rhs, body) ->
-      let live_after = analyze_aexpr body in
+      let live_body = analyze_aexpr body in
       let live_rhs = analyze_aexpr rhs in
-      let live_before = SSet.union live_rhs (SSet.remove name live_after) in
+      let live_before = SSet.union live_rhs (SSet.remove name live_body) in
       live_before
     | ACExpr (CIfExpr (cond, then_branch, else_branch)) ->
       let then_live = analyze_aexpr then_branch in

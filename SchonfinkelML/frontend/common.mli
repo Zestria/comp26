@@ -59,6 +59,7 @@ type program = structure_item list
 val eletrec : string -> expr -> expr -> expr
 val elet : string -> expr -> expr -> expr
 val econsti : int -> expr
+val eident : string -> expr
 val eunit : expr
 val eapp : expr -> expr -> expr
 val eif : expr -> expr -> expr -> expr

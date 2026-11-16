@@ -115,6 +115,7 @@ let pp_immexpr ppf = function
   | ImmUnit -> Format.fprintf ppf "()"
 ;;
 
+(* val pp_cexpr : Format.formatter -> cexpr -> unit *)
 let rec pp_cexpr ppf = function
   | CBinop (op, a, b) -> Format.fprintf ppf "@[%a %s %a@]" pp_immexpr a op pp_immexpr b
   | CImmExpr i -> pp_immexpr ppf i

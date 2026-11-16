@@ -91,8 +91,8 @@
    (run ./closure_runtime_test.exe))))
 
 (library
- (name closures_tests)
- (modules closures_test)
+ (name backend_tests)
+ (modules closures_test allocator_tests)
  (libraries
   SchonfinkelML_backend
   SchonfinkelML_middleend
@@ -100,7 +100,7 @@
   top_down)
  (inline_tests)
  (preprocess
-  (pps ppx_inline_test))
+  (pps ppx_expect_nobase))
  (package SchonfinkelML))
 
 (env

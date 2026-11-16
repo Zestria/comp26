@@ -163,7 +163,7 @@ module Allocator : sig
     | IfExpr of block_entry * Anf.immexpr * block * block
     | Final of block_entry * Anf.cexpr
 
-  val pp : block -> unit
+  val pp : Format.formatter -> block -> unit
   val vars_of_immexpr : Anf.immexpr -> SSet.t
   val vars_of_cexpr : Anf.cexpr -> SSet.t
   val analyze_aexpr : Anf.aexpr -> SSet.t
