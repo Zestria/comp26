@@ -176,6 +176,11 @@ module Allocator = struct
         , cexpr )
   ;;
 
+  let live_in = function
+    | Final (entry, _) | LetExpr (entry, _, _, _) | IfExpr (entry, _, _, _) ->
+      entry.in_live
+  ;;
+
   let rec iterate block =
     let update entry out_live =
       let in_live = SSet.union entry.use (SSet.diff out_live entry.def) in
@@ -185,23 +190,18 @@ module Allocator = struct
       in
       { entry with in_live; out_live }, changed
     in
-    let rec get_in = function
-      | Final (entry, _) -> entry.in_live
-      | LetExpr (entry, _, _, _) -> entry.in_live
-      | IfExpr (entry, _, _, _) -> entry.in_live
-    in
     match block with
     | Final (entry, cexpr) ->
       let entry, changed = update entry SSet.empty in
       Final (entry, cexpr), changed
     | LetExpr (entry, name, rhs, next) ->
       let next, changed_next = iterate next in
-      let entry, changed_entry = update entry (get_in next) in
+      let entry, changed_entry = update entry (live_in next) in
       LetExpr (entry, name, rhs, next), changed_next || changed_entry
     | IfExpr (entry, cond, then_branch, else_branch) ->
       let then_branch, changed_then = iterate then_branch in
       let else_branch, changed_else = iterate else_branch in
-      let out_live = SSet.union (get_in then_branch) (get_in else_branch) in
+      let out_live = SSet.union (live_in then_branch) (live_in else_branch) in
       let entry, changed_entry = update entry out_live in
       ( IfExpr (entry, cond, then_branch, else_branch)
       , changed_then || changed_else || changed_entry )
@@ -212,28 +212,92 @@ module Allocator = struct
     if changed then fixpoint_liveness block else block
   ;;
 
-  let registers _n = Phys A0
+  let register_pool = [ S0; S1; S2; S3; S4; S5; S6; S7; S8; S9; S10; S11 ]
+  let register_count = List.length register_pool
+  let registers n = Phys (List.nth register_pool (n mod register_count))
 
-  (* let allocate_registers (scope : aexpr) (map : result SMap.t) : result SMap.t = *)
-  (*   let rec get_all_defs acc = function *)
-  (*     | LetExpr (entry, _, _, block) -> get_all_defs (SSet.union acc entry.def) block *)
-  (*     | IfExpr (entry, _, block0, block1) -> *)
-  (*       get_all_defs (get_all_defs (SSet.union acc entry.def) block1) block0 *)
-  (*     | Final (entry, _) -> SSet.union acc entry.def *)
-  (*   in *)
-  (*   let blocks = block_of_anf scope |> fixpoint_liveness in *)
-  (*   let variables = SSet.to_list (get_all_defs SSet.empty blocks) in *)
-  (*   (\* let rec helper vars acc block = *\) *)
-  (*   (\* in *\) *)
-  (*   map *)
-  (* ;; *)
+  type state =
+    { map : operand SMap.t
+    ; active : (string * operand) list
+    ; free : operand list
+    ; free_slots : int list
+    ; next_slot : int
+    }
 
-  (* let get_map anf : result SMap.t = *)
-  (*   let map = SMap.empty in *)
-  (*   let rec aux map = function *)
-
-  (*   in *)
-  (* aux anf *)
-
-  (* ;; *)
+  let allocate_registers (scope : aexpr) (map : operand SMap.t) : operand SMap.t =
+    let initial map =
+      { map
+      ; active = []
+      ; free = List.init register_count registers
+      ; free_slots = []
+      ; next_slot = 0
+      }
+    in
+    let release state (_, operand) =
+      match operand with
+      | Phys _ -> { state with free = operand :: state.free }
+      | Spill slot -> { state with free_slots = slot :: state.free_slots }
+      | Virt _ -> state
+    in
+    let helper reserved { out_live; _ } state =
+      let live = SSet.union out_live reserved in
+      let dead, active =
+        List.partition (fun (var, _) -> not (SSet.mem var live)) state.active
+      in
+      List.fold_left release { state with active } dead
+    in
+    let allocate name state =
+      let operand, state =
+        match state.free, state.free_slots with
+        | reg :: rest, _ -> reg, { state with free = rest }
+        | [], slot :: rest -> Spill slot, { state with free_slots = rest }
+        | [], [] -> Spill state.next_slot, { state with next_slot = state.next_slot + 1 }
+      in
+      { state with
+        map = SMap.add name operand state.map
+      ; active = (name, operand) :: state.active
+      }
+    in
+    let rec loop reserved state = function
+      | Final (entry, _) -> helper reserved entry state, []
+      | LetExpr (entry, name, rhs, next) ->
+        let state = helper reserved entry state in
+        (match rhs with
+         | ACExpr (CAbstr _) ->
+           let state, lambdas = loop reserved state next in
+           state, rhs :: lambdas
+         | _ ->
+           let state = allocate name state in
+           loop reserved state next)
+      | IfExpr (entry, _, then_branch, else_branch) ->
+        let state = helper reserved entry state in
+        let then_state, lambdas =
+          loop (SSet.union reserved (live_in else_branch)) state then_branch
+        in
+        let state, else_lambdas =
+          loop reserved { state with map = then_state.map } else_branch
+        in
+        state, lambdas @ else_lambdas
+    in
+    let scan map expr =
+      let state, lambdas =
+        loop SSet.empty (initial map) (expr |> block_of_anf |> fixpoint_liveness)
+      in
+      state.map, lambdas
+    in
+    let rec allocate_region map expr =
+      let map, lambdas = scan map expr in
+      List.fold_left allocate_lambda map lambdas
+    and allocate_lambda map lambda =
+      let rec go map registers = function
+        | ACExpr (CAbstr (param, body)) ->
+          (match registers with
+           | reg :: rest -> go (SMap.add param (Phys reg) map) rest body
+           | [] -> go map [] body)
+        | body -> allocate_region map body
+      in
+      go map arg_registers lambda
+    in
+    allocate_region map scope
+  ;;
 end

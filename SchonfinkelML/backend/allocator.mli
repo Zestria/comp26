@@ -1,3 +1,11 @@
+[@@@ocaml.text "/*"]
+
+(** Copyright 2023-2025, Kakadu and contributors *)
+
+(** SPDX-License-Identifier: LGPL-3.0-or-later *)
+
+[@@@ocaml.text "/*"]
+
 module Anf = SchonfinkelML_middleend.Anf
 
 module SSet : sig
@@ -163,13 +171,27 @@ module Allocator : sig
     | IfExpr of block_entry * Anf.immexpr * block * block
     | Final of block_entry * Anf.cexpr
 
+  val pp_entry : Format.formatter -> block_entry -> unit
   val pp : Format.formatter -> block -> unit
   val vars_of_immexpr : Anf.immexpr -> SSet.t
   val vars_of_cexpr : Anf.cexpr -> SSet.t
   val analyze_aexpr : Anf.aexpr -> SSet.t
   val analyze : block -> SSet.t
   val block_of_anf : Anf.aexpr -> block
+  val live_in : block -> SSet.t
   val iterate : block -> block * bool
   val fixpoint_liveness : block -> block
-  val registers : 'a -> Common.operand
+  val register_pool : Common.reg list
+  val register_count : int
+  val registers : int -> Common.operand
+
+  type state =
+    { map : Common.operand SMap.t
+    ; active : (string * Common.operand) list
+    ; free : Common.operand list
+    ; free_slots : int list
+    ; next_slot : int
+    }
+
+  val allocate_registers : Anf.aexpr -> Common.operand SMap.t -> Common.operand SMap.t
 end
