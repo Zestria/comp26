@@ -132,15 +132,7 @@ module Allocator = struct
       live
     | LetExpr (entry, name, rhs, next) ->
       let live_after = analyze next in
-      let live_before_rhs =
-        match rhs with
-        | ACExpr (CIfExpr (cond, then_branch, else_branch)) ->
-          let then_live = analyze_aexpr then_branch in
-          let else_live = analyze_aexpr else_branch in
-          SSet.union (vars_of_immexpr cond) (SSet.union then_live else_live)
-        | _ -> analyze_aexpr rhs
-      in
-      let live_before = SSet.union live_before_rhs (SSet.remove name live_after) in
+      let live_before = SSet.union (analyze_aexpr rhs) (SSet.remove name live_after) in
       entry.in_live <- live_before;
       entry.out_live <- live_after;
       live_before
@@ -149,7 +141,7 @@ module Allocator = struct
       let else_live = analyze else_branch in
       let live = SSet.union (vars_of_immexpr cond) (SSet.union then_live else_live) in
       entry.in_live <- live;
-      entry.out_live <- SSet.empty;
+      entry.out_live <- SSet.union then_live else_live;
       live
   ;;
 
@@ -158,7 +150,7 @@ module Allocator = struct
       LetExpr
         ( { in_live = SSet.empty
           ; out_live = SSet.empty
-          ; use = SSet.empty
+          ; use = analyze_aexpr rhs
           ; def = SSet.singleton name
           }
         , name
@@ -204,17 +196,13 @@ module Allocator = struct
       Final (entry, cexpr), changed
     | LetExpr (entry, name, rhs, next) ->
       let next, changed_next = iterate next in
-      let rhs_live = analyze_aexpr rhs in
-      let out_live = SSet.union rhs_live (get_in next) in
-      let entry, changed_entry = update entry out_live in
+      let entry, changed_entry = update entry (get_in next) in
       LetExpr (entry, name, rhs, next), changed_next || changed_entry
     | IfExpr (entry, cond, then_branch, else_branch) ->
       let then_branch, changed_then = iterate then_branch in
       let else_branch, changed_else = iterate else_branch in
       let out_live = SSet.union (get_in then_branch) (get_in else_branch) in
-      let entry, changed_entry =
-        update entry (SSet.union (vars_of_immexpr cond) out_live)
-      in
+      let entry, changed_entry = update entry out_live in
       ( IfExpr (entry, cond, then_branch, else_branch)
       , changed_then || changed_else || changed_entry )
   ;;
