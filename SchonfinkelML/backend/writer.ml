@@ -40,7 +40,6 @@ let string_of_operand = function
   | Phys S9 -> "s9"
   | Phys S10 -> "s10"
   | Phys S11 -> "s11"
-  | Virt n -> Printf.sprintf "v%d" n
   | Spill n -> Printf.sprintf "spill%d" n
 ;;
 

@@ -12,7 +12,6 @@ module Allocation = struct
          (match List.find_index (fun known -> known = reg) Allocator.register_pool with
           | Some index -> Printf.sprintf "s%d" index
           | None -> "phys"))
-    | Virt n -> Printf.sprintf "v%d" n
     | Spill slot -> Printf.sprintf "spill%d" slot
   ;;
 

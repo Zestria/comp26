@@ -237,7 +237,6 @@ module Allocator = struct
       match operand with
       | Phys _ -> { state with free = operand :: state.free }
       | Spill slot -> { state with free_slots = slot :: state.free_slots }
-      | Virt _ -> state
     in
     let helper reserved { out_live; _ } state =
       let live = SSet.union out_live reserved in

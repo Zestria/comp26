@@ -7,7 +7,6 @@
 [@@@ocaml.text "/*"]
 
 open Common
-open Allocator
 module Anf = SchonfinkelML_middleend.Anf
 module SMap = Map.Make (String)
 
@@ -24,7 +23,7 @@ module Monad = struct
     { current_rev : item list
     ; functions_rev : item list list
     ; fresh_counter : int
-    ; reg_counter : int
+    ; reg_alloc : operand SMap.t 
     }
 
   type 'a t = state -> ('a * state, error) result
@@ -80,7 +79,7 @@ module Monad = struct
 
   let run (program : unit t) : (item list, error) result =
     let initial_state =
-      { current_rev = []; functions_rev = []; fresh_counter = 0; reg_counter = 0 }
+      { current_rev = []; functions_rev = []; fresh_counter = 0; reg_alloc = SMap.empty }
     in
     match program initial_state with
     | Error e -> Error e
@@ -96,10 +95,16 @@ module Monad = struct
     Ok (Printf.sprintf "%s_%d" prefix n, { state with fresh_counter = n + 1 })
   ;;
 
-  let alloc () =
+  open Allocator
+  let allocate_registers anf =
     fun state ->
-    let n = state.reg_counter in
-    Ok (Virt n, { state with reg_counter = n + 1 })
+    Ok ((), {state with reg_alloc = Allocator.allocate_registers anf SMap.empty})
+  ;;
+
+  let alloc var =
+    fun state ->
+    let reg = SMap.find var state.reg_alloc in
+    Ok (reg, state)
   ;;
 
   let rec map_m f = function
@@ -307,7 +312,7 @@ let get_rtl anf =
       compile_aexpr env dst body
     (* | ALet (Recursive, _, _, _) -> error (Unsupported "recursive bindings") *)
     | ALet (_, name, rhs, body) ->
-      let* reg = alloc () in
+      let* reg = alloc name in
       let env = SMap.add name (Reg reg) env in
       let* () = compile_aexpr env reg rhs in
       compile_aexpr env dst body
@@ -343,7 +348,7 @@ let get_rtl anf =
        | Closures.Unknown -> compile_apply_closure env dst head args)
   in
   let env = SMap.empty in
-  (let* dst = alloc () in
+  (let* () = allocate_registers anf in
    let* () = compile_aexpr env dst anf in
    let* () = emit (li (Phys A7) 94) in
    let* () = emit (mv (Phys A0) (Phys Zero)) in

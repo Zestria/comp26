@@ -38,10 +38,7 @@ type reg =
   | S10
   | S11
 
-type virtual_register = int
-
 type operand =
-  | Virt of virtual_register
   | Phys of reg
   | Spill of int
 
