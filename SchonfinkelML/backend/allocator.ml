@@ -212,9 +212,44 @@ module Allocator = struct
     if changed then fixpoint_liveness block else block
   ;;
 
-  let register_pool = [ S0; S1; S2; S3; S4; S5; S6; S7; S8; S9; S10; S11 ]
+  let register_pool = [ S1; S2; S3; S4; S5; S6; S7; S8; S9; S10; S11 ]
   let register_count = List.length register_pool
   let registers n = Phys (List.nth register_pool (n mod register_count))
+
+  type allocation =
+    { map : operand SMap.t
+    ; spilled : SSet.t
+    ; slots : int
+    ; saved : reg list
+    }
+
+  type program =
+    { global : allocation
+    ; functions : allocation SMap.t
+    }
+
+  let allocation_of_map map =
+    let spilled, slots =
+      SMap.fold
+        (fun var operand (spilled, slots) ->
+           match operand with
+           | Spill slot -> SSet.add var spilled, max (slot + 1) slots
+           | Phys _ -> spilled, slots)
+        map
+        (SSet.empty, 0)
+    in
+    let saved =
+      SMap.fold
+        (fun _ operand saved ->
+           match operand with
+           | Phys reg when List.mem reg callee_saved -> reg :: saved
+           | Phys _ | Spill _ -> saved)
+        map
+        []
+      |> List.sort_uniq compare
+    in
+    { map; spilled; slots; saved }
+  ;;
 
   type state =
     { map : operand SMap.t
@@ -224,7 +259,7 @@ module Allocator = struct
     ; next_slot : int
     }
 
-  let allocate_registers (scope : aexpr) (map : operand SMap.t) : operand SMap.t =
+  let allocate_program (scope : aexpr) : program =
     let initial map =
       { map
       ; active = []
@@ -264,7 +299,7 @@ module Allocator = struct
         (match rhs with
          | ACExpr (CAbstr _) ->
            let state, lambdas = loop reserved state next in
-           state, rhs :: lambdas
+           state, (name, rhs) :: lambdas
          | _ ->
            let state = allocate name state in
            loop reserved state next)
@@ -284,19 +319,24 @@ module Allocator = struct
       in
       state.map, lambdas
     in
-    let rec allocate_region map expr =
+    let rec region map expr =
       let map, lambdas = scan map expr in
-      List.fold_left allocate_lambda map lambdas
-    and allocate_lambda map lambda =
-      let rec go map registers = function
+      let nested =
+        List.concat_map (fun (name, lambda) -> function_region name lambda) lambdas
+      in
+      allocation_of_map map, nested
+    and function_region name lambda =
+      let rec aux map registers = function
         | ACExpr (CAbstr (param, body)) ->
           (match registers with
-           | reg :: rest -> go (SMap.add param (Phys reg) map) rest body
-           | [] -> go map [] body)
-        | body -> allocate_region map body
+           | reg :: rest -> aux (SMap.add param (Phys reg) map) rest body
+           | [] -> aux map [] body)
+        | body -> region map body
       in
-      go map arg_registers lambda
+      let allocation, nested = aux SMap.empty arg_registers lambda in
+      (name, allocation) :: nested
     in
-    allocate_region map scope
+    let global, functions = region SMap.empty scope in
+    { global; functions = SMap.of_list functions }
   ;;
 end

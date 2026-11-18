@@ -185,6 +185,20 @@ module Allocator : sig
   val register_count : int
   val registers : int -> Common.operand
 
+  type allocation =
+    { map : Common.operand SMap.t
+    ; spilled : SSet.t
+    ; slots : int
+    ; saved : Common.reg list
+    }
+
+  type program =
+    { global : allocation
+    ; functions : allocation SMap.t
+    }
+
+  val allocation_of_map : Common.operand SMap.t -> allocation
+
   type state =
     { map : Common.operand SMap.t
     ; active : (string * Common.operand) list
@@ -193,5 +207,5 @@ module Allocator : sig
     ; next_slot : int
     }
 
-  val allocate_registers : Anf.aexpr -> Common.operand SMap.t -> Common.operand SMap.t
+  val allocate_program : Anf.aexpr -> program
 end

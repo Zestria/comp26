@@ -4,14 +4,20 @@ open SchonfinkelML_backend.Allocator
 module Allocation = struct
   open SchonfinkelML_backend.Common
 
+  let register_name reg =
+    if reg = S0
+    then "s0"
+    else (
+      match List.find_index (fun known -> known = reg) Allocator.register_pool with
+      | Some index -> Printf.sprintf "s%d" (index + 1)
+      | None ->
+        (match List.find_index (fun known -> known = reg) arg_registers with
+         | Some index -> Printf.sprintf "a%d" index
+         | None -> "reg"))
+  ;;
+
   let operand = function
-    | Phys reg ->
-      (match List.find_index (fun known -> known = reg) arg_registers with
-       | Some index -> Printf.sprintf "a%d" index
-       | None ->
-         (match List.find_index (fun known -> known = reg) Allocator.register_pool with
-          | Some index -> Printf.sprintf "s%d" index
-          | None -> "phys"))
+    | Phys reg -> register_name reg
     | Spill slot -> Printf.sprintf "spill%d" slot
   ;;
 
@@ -24,12 +30,42 @@ module Allocation = struct
       (SMap.bindings map)
   ;;
 
-  let test expr =
-    let allocated =
-      Anf.create_anf expr |> fun anf -> Allocator.allocate_registers anf SMap.empty
-    in
-    Format.printf "%a@." pp_map allocated
+  let pp_spilled ppf spilled =
+    Format.pp_print_list
+      ~pp_sep:(fun ppf () -> Format.fprintf ppf ",@ ")
+      Format.pp_print_string
+      ppf
+      (SSet.elements spilled)
   ;;
+
+  let pp_saved ppf saved =
+    Format.pp_print_list
+      ~pp_sep:(fun ppf () -> Format.fprintf ppf ",@ ")
+      (fun ppf reg -> Format.pp_print_string ppf (register_name reg))
+      ppf
+      saved
+  ;;
+
+  let pp_allocation ppf (allocation : Allocator.allocation) =
+    Format.fprintf
+      ppf
+      "%a spills:[%a] slots:%d saved:[%a]"
+      pp_map
+      allocation.map
+      pp_spilled
+      allocation.spilled
+      allocation.slots
+      pp_saved
+      allocation.saved
+  ;;
+
+  let test_program (program : Allocator.program) =
+    let scope name allocation = Format.printf "%s: %a@." name pp_allocation allocation in
+    scope "global" program.global;
+    SMap.iter scope program.functions
+  ;;
+
+  let test expr = Anf.create_anf expr |> Allocator.allocate_program |> test_program
 end
 
 module Test = struct
@@ -156,10 +192,13 @@ module Test = struct
          (elet "first" (call (names "a")) (definitions (names "b") (call (names "b")))));
     [%expect
       {|
-      {a00:s0, a01:s1, a02:s2, a03:s3, a04:s4, a05:s5, a06:s6, a07:s7, a08:s8,
-       a09:s9, a10:s10, a11:s11, a12:spill0, a13:spill1, b00:s0, b01:s1, b02:s2,
-       b03:s3, b04:s4, b05:s5, b06:s6, b07:s7, b08:s8, b09:s9, b10:s10, b11:s11,
-       b12:spill0, b13:spill1, first:s0}
+      global: {a00:s1, a01:s2, a02:s3, a03:s4, a04:s5, a05:s6, a06:s7, a07:s8,
+               a08:s9, a09:s10, a10:s11, a11:spill0, a12:spill1, a13:spill2,
+               b00:s1, b01:s2, b02:s3, b03:s4, b04:s5, b05:s6, b06:s7, b07:s8,
+               b08:s9, b09:s10, b10:s11, b11:spill0, b12:spill1, b13:spill2,
+               first:s1} spills:[a11, a12, a13, b11, b12, b13] slots:3 saved:[s1,
+      s2, s3, s4, s5, s6, s7, s8, s9, s10,
+      s11]
       |}]
   ;;
 
@@ -169,7 +208,7 @@ module Test = struct
          (elt (eident "u") (eident "v"))
          (elet "p" (eadd (eident "x") (econsti 1)) (eident "p"))
          (elet "q" (eadd (eident "y") (econsti 2)) (eident "q")));
-    [%expect {| {p:s0, q:s0, v1:s0} |}]
+    [%expect {| global: {p:s1, q:s1, v1:s1} spills:[] slots:0 saved:[s1] |}]
   ;;
 
   let%expect_test "an unused variable gives its operand back" =
@@ -178,7 +217,7 @@ module Test = struct
          "a"
          (eadd (eident "x") (econsti 1))
          (elet "b" (eadd (eident "y") (econsti 1)) (eadd (eident "b") (econsti 1))));
-    [%expect {| {a:s0, b:s0} |}]
+    [%expect {| global: {a:s1, b:s1} spills:[] slots:0 saved:[s1] |}]
   ;;
 
   let%expect_test "a nested function is a region of its own" =
@@ -189,7 +228,12 @@ module Test = struct
             "x"
             (eletrec "g" (elambda "y" (eident "y")) (eapp (eident "g") (eident "x"))))
          (eapp (eident "f") (econsti 1)));
-    [%expect {| {x:a0, y:a0} |}]
+    [%expect
+      {|
+      global: {} spills:[] slots:0 saved:[]
+      f: {x:a0} spills:[] slots:0 saved:[]
+      g: {y:a0} spills:[] slots:0 saved:[]
+      |}]
   ;;
 
   let%expect_test "a definition reuses the operand that dies in its own node" =
@@ -198,7 +242,7 @@ module Test = struct
          "a"
          (eadd (eident "x") (econsti 1))
          (elet "b" (eadd (eident "a") (econsti 1)) (eadd (eident "b") (econsti 1))));
-    [%expect {| {a:s0, b:s0} |}]
+    [%expect {| global: {a:s1, b:s1} spills:[] slots:0 saved:[s1] |}]
   ;;
 
   let%expect_test "parameters stay in a0..a7 and do not take the pool" =
@@ -211,7 +255,11 @@ module Test = struct
                "b"
                (elet "c" (eadd (eident "a") (eident "b")) (eadd (eident "c") (econsti 1)))))
          (eapp (eapp (eident "f") (econsti 1)) (econsti 2)));
-    [%expect {| {a:a0, b:a1, c:s0} |}]
+    [%expect
+      {|
+      global: {} spills:[] slots:0 saved:[]
+      f: {a:a0, b:a1, c:s1} spills:[] slots:0 saved:[s1]
+      |}]
   ;;
 
   let%expect_test "a variable live only in the else branch keeps its operand" =
@@ -223,7 +271,11 @@ module Test = struct
             (elt (eident "u") (eident "v"))
             (elet "p" (eadd (eident "a") (econsti 1)) (eident "p"))
             (elet "q" (eadd (eident "a") (econsti 2)) (eident "q"))));
-    [%expect {| {a:s0, p:s1, q:s0, v1:s1} |}]
+    [%expect
+      {|
+      global: {a:s1, p:s2, q:s1, v1:s2} spills:[] slots:0 saved:[s1,
+      s2]
+      |}]
   ;;
 
   let%expect_test "what does not fit into the pool is spilled" =
@@ -240,8 +292,10 @@ module Test = struct
     Allocation.test expr;
     [%expect
       {|
-      {x00:s0, x01:s1, x02:s2, x03:s3, x04:s4, x05:s5, x06:s6, x07:s7, x08:s8,
-       x09:s9, x10:s10, x11:s11, x12:spill0, x13:spill1}
+      global: {x00:s1, x01:s2, x02:s3, x03:s4, x04:s5, x05:s6, x06:s7, x07:s8,
+               x08:s9, x09:s10, x10:s11, x11:spill0, x12:spill1, x13:spill2} spills:[x11,
+      x12, x13] slots:3 saved:[s1, s2, s3, s4, s5, s6, s7, s8, s9, s10,
+      s11]
       |}]
   ;;
 
@@ -256,8 +310,15 @@ module Test = struct
       |> SchonfinkelML_middleend.Lambda_lifting.lift
       |> Anf.create_anf
     in
-    let map = Allocator.allocate_registers expr SMap.empty in
-    Format.printf "%a@." Allocation.pp_map map;
-    [%expect {| {k:a1, n:a0, n_1:s0, v:a2, v1:s0, v2:s0, v3:s0, v4:s1, x:a0} |}]
+    let program = Allocator.allocate_program expr in
+    Allocation.test_program program;
+    [%expect
+      {|
+      global: {n_1:s1} spills:[] slots:0 saved:[s1]
+      fack: {k:a1, n:a0, v2:s1, v3:s1, v4:s2} spills:[] slots:0 saved:[s1,
+      s2]
+      lift1: {k:a0, n:a1, v:a2, v1:s1} spills:[] slots:0 saved:[s1]
+      lift2: {x:a0} spills:[] slots:0 saved:[]
+      |}]
   ;;
 end
