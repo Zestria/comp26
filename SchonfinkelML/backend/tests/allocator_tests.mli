@@ -1,3 +1,11 @@
+[@@@ocaml.text "/*"]
+
+(** Copyright 2023-2025, Kakadu and contributors *)
+
+(** SPDX-License-Identifier: LGPL-3.0-or-later *)
+
+[@@@ocaml.text "/*"]
+
 module Allocation : sig
   val register_name : SchonfinkelML_backend.Common.reg -> string
   val operand : SchonfinkelML_backend.Common.operand -> string
