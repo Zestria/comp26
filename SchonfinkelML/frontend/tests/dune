@@ -1,6 +1,6 @@
 (library
  (name common_tests)
- (modules parsers_unit_tests)
+ (modules parsers_unit_tests validate_tests)
  (libraries top_down bottom_up SchonfinkelML_frontend)
  (inline_tests)
  (preprocess
@@ -13,3 +13,7 @@
 (env
  (release
   (inline_tests enabled)))
+
+(cram
+ (package SchonfinkelML)
+ (deps ../../compiler.exe))
