@@ -103,6 +103,7 @@ Mutual recursion via tail calls keeps the stack bounded.
   > print_int (even 100001)
   > EOF
   $ ../../compiler.exe mutual.ml > mutual.S
+  $ grep -Eq 'jalr\s+zero,\s*0\(t0\)' mutual.S
   $ riscv64-linux-gnu-as -march=rv64gc mutual.S -o mutual.o
   $ riscv64-linux-gnu-gcc -nostartfiles mutual.o runtime.o gc.o tuple.o closure.o -o mutual.exe
   $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual.exe)
@@ -133,7 +134,39 @@ Tail calls chain across three mutually recursive functions.
   > print_int (a 100002)
   > EOF
   $ ../../compiler.exe chain.ml > chain.S
+  $ sed -n '/^a:/,/^b:/p' chain.S | grep -Eq 'jalr\s+zero,\s*0\(t0\)'
+  $ sed -n '/^b:/,/^c:/p' chain.S | grep -Eq 'jalr\s+zero,\s*0\(t0\)'
+  $ sed -n '/^c:/,/^\.end/p' chain.S | grep -Eq 'jalr\s+zero,\s*0\(t0\)'
   $ riscv64-linux-gnu-as -march=rv64gc chain.S -o chain.o
   $ riscv64-linux-gnu-gcc -nostartfiles chain.o runtime.o gc.o tuple.o closure.o -o chain.exe
   $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./chain.exe)
+  1
+
+Non-tail mutual recursion overflows the stack with deep recursion.
+
+  $ cat > mutual_nontail.ml <<'EOF'
+  > let rec even n = if n = 0 then 1 else 1 + odd (n - 1)
+  > and odd n = if n = 0 then 0 else even (n - 1)
+  > in
+  > print_int (even 10000000)
+  > EOF
+  $ ../../compiler.exe mutual_nontail.ml > mutual_nontail.S
+  $ riscv64-linux-gnu-as -march=rv64gc mutual_nontail.S -o mutual_nontail.o
+  $ riscv64-linux-gnu-gcc -nostartfiles mutual_nontail.o runtime.o gc.o tuple.o closure.o -o mutual_nontail.exe
+  $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual_nontail.exe)
+  Segmentation fault
+  [139]
+
+Tail mutual recursion does not overflow the stack even with deep recursion.
+
+  $ cat > mutual_tail.ml <<'EOF'
+  > let rec even n = if n = 0 then 1 else odd (n - 1)
+  > and odd n = if n = 0 then 0 else even (n - 1)
+  > in
+  > print_int (even 10000000)
+  > EOF
+  $ ../../compiler.exe mutual_tail.ml > mutual_tail.S
+  $ riscv64-linux-gnu-as -march=rv64gc mutual_tail.S -o mutual_tail.o
+  $ riscv64-linux-gnu-gcc -nostartfiles mutual_tail.o runtime.o gc.o tuple.o closure.o -o mutual_tail.exe
+  $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual_tail.exe)
   1
