@@ -81,7 +81,7 @@ let eeq a b = App (App (Ident "=", a), b)
 let euminus a = App (Ident "-", a)
 
 let is_binop = function
-  | "+" | "-" | "*" | "/" | "<" | ">" | "=" -> true
+  | "+" | "-" | "*" | "/" | "<" | ">" | "=" | "<=" | ">=" -> true
   | _ -> false
 ;;
 
