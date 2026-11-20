@@ -21,6 +21,19 @@ let rec subst x name = function
     let rhs = if String.equal y x then rhs else subst x name rhs in
     let rest = if String.equal y x then rest else subst x name rest in
     Let (Recursive, y, rhs, rest)
+  | LetRec ((fy, frhs), others, rest) ->
+    let frhs = if String.equal fy x then frhs else subst x name frhs in
+    let others =
+      List.map
+        (fun (y, rhs) -> y, if String.equal y x then rhs else subst x name rhs)
+        others
+    in
+    let rest =
+      if List.exists (fun (y, _) -> String.equal y x) ((fy, frhs) :: others)
+      then rest
+      else subst x name rest
+    in
+    LetRec ((fy, frhs), others, rest)
   | Let (NotRecursive, y, rhs, rest) ->
     Let
       ( NotRecursive
@@ -36,6 +49,7 @@ let rec subst x name = function
 type state =
   { naming : Names.naming
   ; defs : (let_flag * string * expr) list
+  ; groups : ((string * expr) * (string * expr) list) list
   }
 
 let rec lift_expr st = function
@@ -54,7 +68,8 @@ let rec lift_expr st = function
        abstraction itself is replaced by the name of the definition. *)
     let st, def = lift_chain st e in
     let name, naming = Names.gensym st.naming ~prefix:"lift" () in
-    { naming; defs = (NotRecursive, name, def) :: st.defs }, Ident name
+    ( { naming; defs = (NotRecursive, name, def) :: st.defs; groups = st.groups }
+    , Ident name )
   | Let (Recursive, f, rhs0, rest) ->
     let st, rhs = lift_chain st rhs0 in
     (match rhs0 with
@@ -67,6 +82,34 @@ let rec lift_expr st = function
      | _ ->
        let st, rest = lift_expr st rest in
        st, Let (Recursive, f, rhs, rest))
+    | LetRec ((fy, frhs0), others0, rest) ->
+    let bindings = (fy, frhs0) :: others0 in
+    let st, lifted_bindings =
+      List.fold_left_map
+        (fun st (name, rhs0) ->
+           let st, rhs = lift_chain st rhs0 in
+           st, (name, rhs))
+        st
+        bindings
+    in
+    (match lifted_bindings with
+     | (_, Abstr _) :: _ ->
+       let st =
+         List.fold_left
+           (fun st (name, rhs) ->
+              { st with defs = (Recursive, name, rhs) :: st.defs })
+           st
+           lifted_bindings
+       in
+       lift_expr st rest
+     | _ ->
+       let st, rest = lift_expr st rest in
+       let first, rest_bindings =
+         match lifted_bindings with
+         | first :: rest -> first, rest
+         | [] -> assert false
+       in
+       st, LetRec (first, rest_bindings, rest))
   | Let (NotRecursive, x, rhs0, rest) ->
     (* A right-hand side that becomes an abstraction is lifted; the binding that
        closure conversion introduced for it only names the lifted function, so
@@ -89,7 +132,7 @@ and lift_chain st = function
 
 let lift e =
   let naming = Names.naming_of (Names.idents_of_expr Names.StringSet.empty e) in
-  let st, e = lift_expr { naming; defs = [] } e in
+  let st, e = lift_expr { naming; defs = []; groups = [] } e in
   List.fold_right
     (fun (flag, name, def) acc -> Let (flag, name, def, acc))
     (List.rev st.defs)

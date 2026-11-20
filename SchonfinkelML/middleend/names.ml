@@ -15,6 +15,15 @@ let rec idents_of_expr acc = function
   | App (e1, e2) -> idents_of_expr (idents_of_expr acc e1) e2
   | Let (_, v, e1, e2) -> idents_of_expr (idents_of_expr (StringSet.add v acc) e1) e2
   | If (e1, e2, e3) -> idents_of_expr (idents_of_expr (idents_of_expr acc e1) e2) e3
+  | LetRec (first, rest, body) ->
+    let bindings = first :: rest in
+    let acc_with_names =
+      List.fold_left (fun acc (name, _) -> StringSet.add name acc) acc bindings
+    in
+    let acc_with_rhs =
+      List.fold_left (fun acc (_, rhs) -> idents_of_expr acc rhs) acc_with_names bindings
+    in
+    idents_of_expr acc_with_rhs body
   | Abstr (v, e) -> idents_of_expr (StringSet.add v acc) e
 ;;
 

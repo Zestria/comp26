@@ -33,6 +33,9 @@ and expr_ok = function
   | Abstr _ -> false
   | App (a, b) -> expr_ok a && expr_ok b
   | If (c, t, f) -> expr_ok c && expr_ok t && expr_ok f
+  | LetRec ((first_name, first_rhs), others, rest) ->
+    let bindings = (first_name, first_rhs) :: others in
+    List.for_all (fun (_, rhs) -> chain_ok rhs) bindings && expr_ok rest
   | Let (_, _, rhs, rest) -> chain_ok rhs && expr_ok rest
 ;;
 
@@ -176,5 +179,40 @@ let%expect_test "cps fibonacci has no stray lambdas" =
 let%expect_test "cps factorial lifts every lambda" =
   print_shape
     "let a = 1 in let f = fun x -> fun y -> x + y + a in let g = fun z -> z in f 1 2";
+  [%expect {| all lambdas are let-bound |}]
+;;
+
+let%expect_test "mutual recursion: even/odd" =
+  print_lifted
+    "let rec even x = if x = 0 then 1 else odd (x - 1) \
+     and odd x = if x = 0 then 0 else even (x - 1) \
+     in even 10";
+  [%expect
+    {|
+    let rec even = fun x -> if x = 0 then 1 else (odd (x - 1)) in
+      let rec odd = fun x_1 -> if x_1 = 0 then 0 else (even (x_1 - 1)) in
+        (even 10)
+    |}]
+;;
+
+let%expect_test "lambda inside mutual recursion is lifted" =
+  print_lifted
+    "let rec even x = let f = fun y -> y + 1 in f x \
+     and odd x = let g = fun y -> y - 1 in g x \
+     in even 10";
+  [%expect
+    {|
+    let lift1 = fun y -> y + 1 in
+      let lift2 = fun y_2 -> y_2 - 1 in
+        let rec even = fun x -> (lift1 x) in
+          let rec odd = fun x_1 -> (lift2 x_1) in (even 10)
+    |}]
+;;
+
+let%expect_test "mutual recursion has no stray lambdas" =
+  print_shape
+    "let rec even x = if x = 0 then 1 else odd (x - 1) \
+     and odd x = if x = 0 then 0 else even (x - 1) \
+     in even 10";
   [%expect {| all lambdas are let-bound |}]
 ;;

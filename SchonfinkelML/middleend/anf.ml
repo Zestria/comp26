@@ -81,6 +81,24 @@ let rec norm_aexpr naming = function
   | Abstr (v, body) ->
     let naming, body = norm_aexpr naming body in
     naming, ACExpr (CAbstr (v, body))
+  | LetRec ((first_name, first_rhs), others, body) ->
+    let bindings = (first_name, first_rhs) :: others in
+    let naming, anf_bindings =
+      List.fold_left_map
+        (fun naming (name, rhs) ->
+           let naming, rhs = norm_aexpr naming rhs in
+           naming, (name, rhs))
+        naming
+        bindings
+    in
+    let naming, body = norm_aexpr naming body in
+    let result =
+      List.fold_right
+        (fun (name, rhs) acc -> ALet (Recursive, name, rhs, acc))
+        anf_bindings
+        body
+    in
+    naming, result
   | Let (flag, v, e1, e2) ->
     let naming, rhs = norm_aexpr naming e1 in
     let naming, body = norm_aexpr naming e2 in
