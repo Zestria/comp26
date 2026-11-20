@@ -81,35 +81,30 @@ let rec lift_expr st = function
      | _ ->
        let st, rest = lift_expr st rest in
        st, Let (Recursive, f, rhs, rest))
-    | LetRec ((fy, frhs0), others0, rest) ->
-    let bindings = (fy, frhs0) :: others0 in
-    let st, lifted_bindings =
+  | LetRec ((fy, frhs0), others0, rest) ->
+    let st, first_rhs = lift_chain st frhs0 in
+    let st, rest_lifted =
       List.fold_left_map
         (fun st (name, rhs0) ->
            let st, rhs = lift_chain st rhs0 in
            st, (name, rhs))
         st
-        bindings
+        others0
     in
-    (match lifted_bindings with
-     | (_, Abstr _) :: _ ->
+    let lifted_first = fy, first_rhs in
+    let lifted_bindings = lifted_first :: rest_lifted in
+    (match first_rhs with
+     | Abstr _ ->
        let st =
          List.fold_left
-           (fun st (name, rhs) ->
-              { st with defs = (Recursive, name, rhs) :: st.defs })
+           (fun st (name, rhs) -> { st with defs = (Recursive, name, rhs) :: st.defs })
            st
            lifted_bindings
        in
        lift_expr st rest
      | _ ->
        let st, rest = lift_expr st rest in
-      let first, rest_bindings =
-        match lifted_bindings with
-        | first :: rest -> first, rest
-        | [] -> 
-          failwith "impossible: lifted_bindings is empty"
-      in
-       st, LetRec (first, rest_bindings, rest))
+       st, LetRec (lifted_first, rest_lifted, rest))
   | Let (NotRecursive, x, rhs0, rest) ->
     (* A right-hand side that becomes an abstraction is lifted; the binding that
        closure conversion introduced for it only names the lifted function, so
