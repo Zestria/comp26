@@ -54,6 +54,15 @@ and surface_pp e =
   | Const (LitInt n) -> string_of_int n
   | Const LitUnit -> "()"
   | Abstr (x, body) -> "fun " ^ x ^ " -> " ^ surface_pp body
+  | LetRec ((first_name, first_rhs), others, body) ->
+    let bindings = (first_name, first_rhs) :: others in
+    let rec pp_bindings = function
+      | [] -> ""
+      | [(name, rhs)] -> "let rec " ^ name ^ " = " ^ surface_pp rhs ^ " in " ^ surface_pp body
+      | (name, rhs) :: rest ->
+        "let rec " ^ name ^ " = " ^ surface_pp rhs ^ " and " ^ pp_bindings rest
+    in
+    pp_bindings bindings
   | Let (Recursive, x, v, body) ->
     "let rec " ^ x ^ " = " ^ surface_pp v ^ " in " ^ surface_pp body
   | Let (NotRecursive, x, v, body) ->
@@ -80,6 +89,24 @@ let rec shrink_expr e =
     of_list [ l; r ]
     <+> (shrink_expr l >|= fun l -> App (l, r))
     <+> (shrink_expr r >|= fun r -> App (l, r))
+  | LetRec ((first_name, first_rhs), others, body) ->
+    let bindings = (first_name, first_rhs) :: others in
+    let shrinks =
+      List.fold_left
+        (fun acc (name, rhs) ->
+           acc <+> (shrink_expr rhs >|= fun rhs' ->
+                    let new_bindings =
+                      List.map
+                        (fun (n, r) -> if String.equal n name then (n, rhs') else (n, r))
+                        bindings
+                    in
+                    match new_bindings with
+                    | first :: rest -> LetRec (first, rest, body)
+                    | [] -> assert false))
+        QCheck.Iter.empty
+        bindings
+    in
+    shrinks <+> (shrink_expr body >|= fun body' -> LetRec ((first_name, first_rhs), others, body'))
   | Let (flag, x, v, body) ->
     of_list [ v; body ]
     <+> (shrink_expr v >|= fun v -> Let (flag, x, v, body))

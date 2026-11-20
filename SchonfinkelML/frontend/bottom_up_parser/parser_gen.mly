@@ -11,7 +11,7 @@
 %token <string> IDENT
 %token <int> INT
 %token IF THEN ELSE
-%token LET REC IN
+%token LET REC AND IN
 %token FUN RIGHTARROW
 %token UNIT
 %token PLUS MINUS TIMES DIV
@@ -37,15 +37,29 @@ program:
   | items = list(structure_item); EOF; { items }
   | e = expr; items = list(structure_item); EOF; { StrEval e :: items }
 
+rec_binding:
+  | f = IDENT; ps = list(IDENT); EQ; e = expr;
+    { (f, curry ps e) }
+
+rec_bindings:
+  | b = rec_binding { [b] }
+  | b = rec_binding; AND; bs = rec_bindings { b :: bs }
+
 structure_item:
-  | LET; REC; f = IDENT; ps = list(IDENT); EQ; e = expr;
-    { StrLet (Recursive, f, curry ps e) }
+  | LET; REC; bs = rec_bindings;
+    { match bs with
+      | [(name, value)] -> StrLet (Recursive, name, value)
+      | first :: rest -> StrLetRec (first, rest)
+      | [] -> assert false }
   | LET; x = IDENT; ps = list(IDENT); EQ; e = expr;
     { StrLet (NotRecursive, x, curry ps e) }
 
 expr:
-  | LET; REC; f = IDENT; ps = list(IDENT); EQ; e1 = expr; IN; e2 = expr;
-    { eletrec f (curry ps e1) e2 }
+  | LET; REC; bs = rec_bindings; IN; e2 = expr;
+    { match bs with
+      | [(name, value)] -> eletrec name value e2
+      | first :: rest -> eletrecs first rest e2
+      | [] -> assert false }
   | LET; x = IDENT; ps = list(IDENT); EQ; e1 = expr; IN; e2 = expr;
     { elet x (curry ps e1) e2 }
   | IF; c = expr; THEN; t = expr; { eif c t eunit }

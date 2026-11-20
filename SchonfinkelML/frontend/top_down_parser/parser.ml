@@ -66,7 +66,7 @@ let expect ctx tok =
 ;;
 
 let is_keyword = function
-  | Ast.LET | Ast.REC | Ast.IN | Ast.IF | Ast.THEN | Ast.ELSE | Ast.FUN -> true
+  | Ast.LET | Ast.REC | Ast.AND | Ast.IN | Ast.IF | Ast.THEN | Ast.ELSE | Ast.FUN -> true
   | _ -> false
 ;;
 
@@ -204,14 +204,39 @@ and p_let ctx =
       true
     | _ -> false
   in
+  let* first = p_one_binding ctx in
+  let rec collect_more acc =
+    match cur ctx with
+    | Ast.AND ->
+      advance ctx;
+      let* b = p_one_binding ctx in
+      collect_more (b :: acc)
+    | _ -> Ok (List.rev acc)
+  in
+  let* rest = collect_more [] in
+  let bindings = first :: rest in
+  match bindings, is_rec with
+  | [ (name, value) ], true ->
+    let* () = expect ctx Ast.IN in
+    let* body = p_expr ctx in
+    Ok (Ast.eletrec name value body)
+  | [ (name, value) ], false ->
+    let* () = expect ctx Ast.IN in
+    let* body = p_expr ctx in
+    Ok (Ast.elet name value body)
+  | first :: rest, true ->
+    let* () = expect ctx Ast.IN in
+    let* body = p_expr ctx in
+    Ok (Ast.eletrecs first rest body)
+  | _ :: _, false -> fail ctx "'and' requires 'let rec'"
+  | [], _ -> fail ctx "expected a binding after 'let'"
+
+and p_one_binding ctx =
   let* name = expect_ident ctx in
   let params = p_params ctx in
   let* () = expect ctx Ast.EQ in
   let* value = p_expr ctx in
-  let* () = expect ctx Ast.IN in
-  let* body = p_expr ctx in
-  let value = desugar_params params value in
-  Ok (if is_rec then Ast.eletrec name value body else Ast.elet name value body)
+  Ok (name, desugar_params params value)
 
 and p_if ctx =
   let* () = expect ctx Ast.IF in
