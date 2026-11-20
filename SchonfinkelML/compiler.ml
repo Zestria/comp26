@@ -78,11 +78,21 @@ let run input cfg =
   let src = In_channel.with_open_bin input In_channel.input_all in
   let expr = parse cfg src in
   check_recursion expr;
-  let expr = expr |> closure_convert |> lift in
-  let anf = create_anf expr in
-  let rtl = get_rtl anf in
-  write_output cfg.output rtl
-;;
+  match cfg.stop_after with
+  | Some Parsing ->
+    let output = string_of_expr expr in
+    let fd = if cfg.output = "-" then stdout else open_out cfg.output in
+    Fun.protect ~finally:(fun () -> close_out fd) (fun () -> output_string fd output)
+  | Some Anf ->
+    let anf = Middleend.Anf.create_anf expr in
+    let output = Middleend.Anf.string_of_aexpr anf in
+    let fd = if cfg.output = "-" then stdout else open_out cfg.output in
+    Fun.protect ~finally:(fun () -> close_out fd) (fun () -> output_string fd output)
+  | None ->
+    let expr = expr |> closure_convert |> lift in
+    let anf = create_anf expr in
+    let rtl = get_rtl anf in
+    write_output cfg.output rtl
 
 let die fmt =
   Printf.eprintf "%s\n" (Printf.sprintf fmt);
