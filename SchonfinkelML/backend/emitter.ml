@@ -124,9 +124,12 @@ module Monad = struct
   ;;
 
   let current_frame : Regalloc.allocation t = fun state -> Ok (state.frame, state)
-
   let get_env : symbol_entry SMap.t t = fun state -> Ok (state.env, state)
-  let set_env (env : symbol_entry SMap.t) : unit t = fun state -> Ok ((), { state with env })
+
+  let set_env (env : symbol_entry SMap.t) : unit t =
+    fun state -> Ok ((), { state with env })
+  ;;
+
   let update_env (f : symbol_entry SMap.t -> symbol_entry SMap.t) : unit t =
     fun state -> Ok ((), { state with env = f state.env })
   ;;
@@ -290,7 +293,7 @@ let get_rtl anf =
     let n = List.length args in
     if n > 2
     then error (Unsupported "apply with more than 2 arguments")
-    else (
+    else
       let* saved = live_caller_saved dst in
       let args_bytes = 8 * (1 + n) in
       let frame = align16 (args_bytes + (8 * List.length saved)) in
@@ -323,7 +326,7 @@ let get_rtl anf =
       let* () =
         iteri_m (fun j reg -> emit (ld reg (Phys SP) (args_bytes + (8 * j)))) saved
       in
-      emit (addi (Phys SP) (Phys SP) frame))
+      emit (addi (Phys SP) (Phys SP) frame)
   in
   let compile_binop dst op lhs rhs =
     let* rs1 = materialize (Phys T0) lhs in
@@ -434,11 +437,11 @@ let get_rtl anf =
           (fv_aexpr (ACExpr (CAbstr (v, rhs))))
       in
       if not (VarSet.is_empty fvs)
-      then (
+      then
         let* reg = alloc name in
         let* () = update_env (fun env -> SMap.add name (Reg reg) env) in
         let* () = compile_aexpr reg ~tail:false (ACExpr (CAbstr (v, rhs))) in
-        compile_aexpr dst ~tail body)
+        compile_aexpr dst ~tail body
       else (
         let vars, func_body, count = get_all_variables [ v ] 1 rhs in
         let* () = update_env (fun env -> SMap.add name (Function count) env) in

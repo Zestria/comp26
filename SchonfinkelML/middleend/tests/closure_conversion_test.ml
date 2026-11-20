@@ -32,8 +32,7 @@ let rec closed_expr env = function
     let bindings = (first_name, first_rhs) :: others in
     let names = List.map fst bindings in
     let env' = names @ env in
-    List.for_all (fun (_, rhs) -> closed_expr env' rhs) bindings
-    && closed_expr env' rest
+    List.for_all (fun (_, rhs) -> closed_expr env' rhs) bindings && closed_expr env' rest
   | If (c, t, e) -> closed_expr env c && closed_expr env t && closed_expr env e
   | Let (Recursive, name, rhs, rest) ->
     closed_expr (name :: env) rhs && closed_expr (name :: env) rest
@@ -77,7 +76,9 @@ let rec exists_name_substr substr = function
   | LetRec ((first_name, first_rhs), others, rest) ->
     let bindings = (first_name, first_rhs) :: others in
     string_contains first_name substr
-    || List.exists (fun (n, rhs) -> string_contains n substr || exists_name_substr substr rhs) bindings
+    || List.exists
+         (fun (n, rhs) -> string_contains n substr || exists_name_substr substr rhs)
+         bindings
     || exists_name_substr substr rest
   | Let (_, name, rhs, rest) ->
     string_contains name substr
@@ -309,9 +310,8 @@ let%test "invariant holds on all example cases" = List.for_all check_invariant c
 
 let%expect_test "mutual recursion: even/odd" =
   print_converted
-    "let rec even x = if x = 0 then 1 else odd (x - 1) \
-     and odd x = if x = 0 then 0 else even (x - 1) \
-     in even 10";
+    "let rec even x = if x = 0 then 1 else odd (x - 1) and odd x = if x = 0 then 0 else \
+     even (x - 1) in even 10";
   [%expect
     {|
     let rec even = fun x -> if x = 0 then 1 else (odd (x - 1)) and odd =
@@ -321,10 +321,8 @@ let%expect_test "mutual recursion: even/odd" =
 
 let%expect_test "mutual recursion with captured variable" =
   print_converted
-    "let offset = 1 in \
-     let rec even x = if x = 0 then offset else odd (x - 1) \
-     and odd x = if x = 0 then 0 else even (x - 1) \
-     in even 10";
+    "let offset = 1 in let rec even x = if x = 0 then offset else odd (x - 1) and odd x \
+     = if x = 0 then 0 else even (x - 1) in even 10";
   [%expect
     {|
     let offset = 1 in
@@ -339,13 +337,10 @@ let%expect_test "mutual recursion with captured variable" =
 let%test "closed lambda invariant holds on mutual recursion" =
   List.for_all
     check_invariant
-    [ "let rec even x = if x = 0 then 1 else odd (x - 1) \
-       and odd x = if x = 0 then 0 else even (x - 1) \
-       in even 10"
+    [ "let rec even x = if x = 0 then 1 else odd (x - 1) and odd x = if x = 0 then 0 \
+       else even (x - 1) in even 10"
     ; "let rec f x = g x and g x = h x and h x = x in f 1"
-    ; "let offset = 1 in \
-       let rec even x = if x = 0 then offset else odd (x - 1) \
-       and odd x = if x = 0 then 0 else even (x - 1) \
-       in even 10"
+    ; "let offset = 1 in let rec even x = if x = 0 then offset else odd (x - 1) and odd \
+       x = if x = 0 then 0 else even (x - 1) in even 10"
     ]
 ;;

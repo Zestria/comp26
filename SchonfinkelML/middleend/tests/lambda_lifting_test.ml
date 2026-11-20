@@ -184,9 +184,8 @@ let%expect_test "cps factorial lifts every lambda" =
 
 let%expect_test "mutual recursion: even/odd" =
   print_lifted
-    "let rec even x = if x = 0 then 1 else odd (x - 1) \
-     and odd x = if x = 0 then 0 else even (x - 1) \
-     in even 10";
+    "let rec even x = if x = 0 then 1 else odd (x - 1) and odd x = if x = 0 then 0 else \
+     even (x - 1) in even 10";
   [%expect
     {|
     let rec even = fun x -> if x = 0 then 1 else (odd (x - 1)) in
@@ -197,9 +196,8 @@ let%expect_test "mutual recursion: even/odd" =
 
 let%expect_test "lambda inside mutual recursion is lifted" =
   print_lifted
-    "let rec even x = let f = fun y -> y + 1 in f x \
-     and odd x = let g = fun y -> y - 1 in g x \
-     in even 10";
+    "let rec even x = let f = fun y -> y + 1 in f x and odd x = let g = fun y -> y - 1 \
+     in g x in even 10";
   [%expect
     {|
     let lift1 = fun y -> y + 1 in
@@ -211,8 +209,7 @@ let%expect_test "lambda inside mutual recursion is lifted" =
 
 let%expect_test "mutual recursion has no stray lambdas" =
   print_shape
-    "let rec even x = if x = 0 then 1 else odd (x - 1) \
-     and odd x = if x = 0 then 0 else even (x - 1) \
-     in even 10";
+    "let rec even x = if x = 0 then 1 else odd (x - 1) and odd x = if x = 0 then 0 else \
+     even (x - 1) in even 10";
   [%expect {| all lambdas are let-bound |}]
 ;;

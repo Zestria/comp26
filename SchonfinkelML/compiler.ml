@@ -93,6 +93,7 @@ let run input cfg =
     let anf = create_anf expr in
     let rtl = get_rtl anf in
     write_output cfg.output rtl
+;;
 
 let die fmt =
   Printf.eprintf "%s\n" (Printf.sprintf fmt);

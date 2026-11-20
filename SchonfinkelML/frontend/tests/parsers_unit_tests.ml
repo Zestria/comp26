@@ -585,9 +585,8 @@ let%test "does not raise on deeply parenthesised input" =
 
 let%test "mutual recursion: even/odd" =
   check_expr_both
-    "let rec even x = if x = 0 then 1 else odd (x - 1) \
-     and odd x = if x = 0 then 0 else even (x - 1) \
-     in even 10"
+    "let rec even x = if x = 0 then 1 else odd (x - 1) and odd x = if x = 0 then 0 else \
+     even (x - 1) in even 10"
     (eletrecs
        ( "even"
        , elambda
@@ -602,7 +601,8 @@ let%test "mutual recursion: even/odd" =
              (eif
                 (eeq (Ident "x") (econsti 0))
                 (econsti 0)
-                (eapp (Ident "even") (esub (Ident "x") (econsti 1)))) ) ]
+                (eapp (Ident "even") (esub (Ident "x") (econsti 1)))) )
+       ]
        (eapp (Ident "even") (econsti 10)))
 ;;
 
@@ -611,8 +611,7 @@ let%test "mutual recursion with three functions" =
     "let rec f x = g x and g x = h x and h x = x in f 1"
     (eletrecs
        ("f", elambda "x" (eapp (Ident "g") (Ident "x")))
-       [ ("g", elambda "x" (eapp (Ident "h") (Ident "x")))
-       ; ("h", elambda "x" (Ident "x")) ]
+       [ "g", elambda "x" (eapp (Ident "h") (Ident "x")); "h", elambda "x" (Ident "x") ]
        (eapp (Ident "f") (econsti 1)))
 ;;
 
@@ -621,16 +620,14 @@ let%test "mutual recursion without parameters" =
     "let rec f = fun x -> g x and g = fun x -> f x in f 1"
     (eletrecs
        ("f", elambda "x" (eapp (Ident "g") (Ident "x")))
-       [ ("g", elambda "x" (eapp (Ident "f") (Ident "x"))) ]
+       [ "g", elambda "x" (eapp (Ident "f") (Ident "x")) ]
        (eapp (Ident "f") (econsti 1)))
 ;;
 
 let%test "mutual recursion with complex bodies" =
   check_expr_both
-    "let rec is_even n = if n = 0 then 1 else is_odd (n - 1) \
-     and is_odd n = if n = 0 then 0 else is_even (n - 1) \
-     and is_zero n = if n = 0 then 1 else 0 \
-     in is_even 4"
+    "let rec is_even n = if n = 0 then 1 else is_odd (n - 1) and is_odd n = if n = 0 \
+     then 0 else is_even (n - 1) and is_zero n = if n = 0 then 1 else 0 in is_even 4"
     (eletrecs
        ( "is_even"
        , elambda
@@ -646,16 +643,16 @@ let%test "mutual recursion with complex bodies" =
                 (eeq (Ident "n") (econsti 0))
                 (econsti 0)
                 (eapp (Ident "is_even") (esub (Ident "n") (econsti 1)))) )
-       ; ("is_zero", elambda "n" (eif (eeq (Ident "n") (econsti 0)) (econsti 1) (econsti 0)))
+       ; ( "is_zero"
+         , elambda "n" (eif (eeq (Ident "n") (econsti 0)) (econsti 1) (econsti 0)) )
        ]
        (eapp (Ident "is_even") (econsti 4)))
 ;;
 
 let%test "mutual recursion with arithmetic" =
   check_expr_both
-    "let rec sum_even n = if n <= 0 then 0 else n + sum_odd (n - 1) \
-     and sum_odd n = if n <= 0 then 0 else n + sum_even (n - 1) \
-     in sum_even 6"
+    "let rec sum_even n = if n <= 0 then 0 else n + sum_odd (n - 1) and sum_odd n = if n \
+     <= 0 then 0 else n + sum_even (n - 1) in sum_even 6"
     (eletrecs
        ( "sum_even"
        , elambda
@@ -663,14 +660,17 @@ let%test "mutual recursion with arithmetic" =
            (eif
               (elte (Ident "n") (econsti 0))
               (econsti 0)
-              (eadd (Ident "n") (eapp (Ident "sum_odd") (esub (Ident "n") (econsti 1))))) )
+              (eadd (Ident "n") (eapp (Ident "sum_odd") (esub (Ident "n") (econsti 1)))))
+       )
        [ ( "sum_odd"
          , elambda
              "n"
              (eif
                 (elte (Ident "n") (econsti 0))
                 (econsti 0)
-                (eadd (Ident "n") (eapp (Ident "sum_even") (esub (Ident "n") (econsti 1))))) )
+                (eadd
+                   (Ident "n")
+                   (eapp (Ident "sum_even") (esub (Ident "n") (econsti 1))))) )
        ]
        (eapp (Ident "sum_even") (econsti 6)))
 ;;
@@ -679,9 +679,8 @@ let%test "mutual recursion with nested let" =
   check_expr_both
     "let rec f x = let y = g x in y and g x = let y = f x in y in f 1"
     (eletrecs
-       ( "f"
-       , elambda "x" (elet "y" (eapp (Ident "g") (Ident "x")) (Ident "y")) )
-       [ ("g", elambda "x" (elet "y" (eapp (Ident "f") (Ident "x")) (Ident "y"))) ]
+       ("f", elambda "x" (elet "y" (eapp (Ident "g") (Ident "x")) (Ident "y")))
+       [ "g", elambda "x" (elet "y" (eapp (Ident "f") (Ident "x")) (Ident "y")) ]
        (eapp (Ident "f") (econsti 1)))
 ;;
 
@@ -689,7 +688,7 @@ let%test "mutual recursion round-trips through pp" =
   let e =
     eletrecs
       ("a", elambda "x" (eapp (Ident "b") (Ident "x")))
-      [ ("b", elambda "x" (eapp (Ident "a") (Ident "x"))) ]
+      [ "b", elambda "x" (eapp (Ident "a") (Ident "x")) ]
       (eapp (Ident "a") (econsti 1))
   in
   Top_down.parse_expr (string_of_expr e) = Ok e

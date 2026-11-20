@@ -68,8 +68,7 @@ let rec lift_expr st = function
        abstraction itself is replaced by the name of the definition. *)
     let st, def = lift_chain st e in
     let name, naming = Names.gensym st.naming ~prefix:"lift" () in
-    ( { naming; defs = (NotRecursive, name, def) :: st.defs; groups = st.groups }
-    , Ident name )
+    { st with naming; defs = (NotRecursive, name, def) :: st.defs }, Ident name
   | Let (Recursive, f, rhs0, rest) ->
     let st, rhs = lift_chain st rhs0 in
     (match rhs0 with
@@ -104,11 +103,12 @@ let rec lift_expr st = function
        lift_expr st rest
      | _ ->
        let st, rest = lift_expr st rest in
-       let first, rest_bindings =
-         match lifted_bindings with
-         | first :: rest -> first, rest
-         | [] -> assert false
-       in
+      let first, rest_bindings =
+        match lifted_bindings with
+        | first :: rest -> first, rest
+        | [] -> 
+          failwith "impossible: lifted_bindings is empty"
+      in
        st, LetRec (first, rest_bindings, rest))
   | Let (NotRecursive, x, rhs0, rest) ->
     (* A right-hand side that becomes an abstraction is lifted; the binding that

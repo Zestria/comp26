@@ -58,16 +58,15 @@ let rec check_expr bound = function
     let* () = check_expr bound e2 in
     check_expr bound e3
   | Abstr (param, body) -> check_expr (StringSet.add param bound) body
+   | Let (NotRecursive, x, rhs, body)
+    when (not (StringSet.mem x bound)) && occurs_free x bound rhs ->
+    Error (Recursive_use_without_rec x)
   | Let (NotRecursive, x, rhs, body) ->
-    if (not (StringSet.mem x bound)) && occurs_free x bound rhs
-    then Error (Recursive_use_without_rec x)
-    else
-      let* () = check_expr bound rhs in
-      check_expr (StringSet.add x bound) body
-  | Let (Recursive, x, rhs, body) ->
-    let bound = StringSet.add x bound in
     let* () = check_expr bound rhs in
-    check_expr bound body
+    check_expr (StringSet.add x bound) body
+  | Let (Recursive, x, rhs, body) ->
+    let* () = check_expr bound rhs in
+    check_expr (StringSet.add x bound) body
   | LetRec (first, rest, body) ->
     let bindings = first :: rest in
     let names = List.map fst bindings in
