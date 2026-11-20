@@ -17,6 +17,7 @@ open SchonfinkelML_backend.Emitter
 module BackendCommon = SchonfinkelML_backend.Common
 module Writer = SchonfinkelML_backend.Writer
 module Middleend = SchonfinkelML_middleend
+module Validate = SchonfinkelML_frontend.Validate
 
 let write_output path =
   let fd = if path = "-" then stdout else open_out path in
@@ -53,7 +54,16 @@ let parse cfg src =
        exit 1)
 ;;
 
+let check_recursion expr =
+  match Validate.check expr with
+  | Ok () -> ()
+  | Error err ->
+    Format.eprintf "%a\n" Validate.pp_error err;
+    exit 1
+;;
+
 let lower cfg expr =
+  check_recursion expr;
   match cfg.stop_after with
   | Some Parsing -> string_of_expr expr
   | Some Anf -> Middleend.Anf.string_of_aexpr (Middleend.Anf.create_anf expr)
@@ -66,7 +76,9 @@ let lower cfg expr =
 
 let run input cfg =
   let src = In_channel.with_open_bin input In_channel.input_all in
-  let expr = parse cfg src |> closure_convert |> lift in
+  let expr = parse cfg src in
+  check_recursion expr;
+  let expr = expr |> closure_convert |> lift in
   let anf = create_anf expr in
   let rtl = get_rtl anf in
   write_output cfg.output rtl

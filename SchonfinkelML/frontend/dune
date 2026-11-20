@@ -1,6 +1,6 @@
 (library
  (name SchonfinkelML_frontend)
- (modules common lexer config)
+ (modules common lexer config validate)
  (libraries)
  (package SchonfinkelML))
 
