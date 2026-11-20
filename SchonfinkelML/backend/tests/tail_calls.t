@@ -154,7 +154,8 @@ Non-tail mutual recursion overflows the stack with deep recursion.
   $ riscv64-linux-gnu-as -march=rv64gc mutual_nontail.S -o mutual_nontail.o
   $ riscv64-linux-gnu-gcc -nostartfiles mutual_nontail.o runtime.o gc.o tuple.o closure.o -o mutual_nontail.exe
   $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual_nontail.exe)
-  Segmentation fault
+  $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual_nontail.exe)
+  Segmentation fault (core dumped)
   [139]
 
 Tail mutual recursion does not overflow the stack even with deep recursion.
