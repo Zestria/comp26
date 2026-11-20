@@ -70,3 +70,26 @@ Functions that capture local values still retain their captures.
   $ riscv64-linux-gnu-gcc -nostartfiles captured.o runtime.o gc.o tuple.o closure.o -o captured.exe
   $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./captured.exe
   5
+
+A tail call can pass arguments kept in spill slots by the register allocator.
+
+  $ cat > spilled.ml <<'EOF'
+  > let rec target x y = x * 100 + y in
+  > let rec caller n =
+  >   let a1 = n + 1 in let a2 = n + 2 in let a3 = n + 3 in
+  >   let a4 = n + 4 in let a5 = n + 5 in let a6 = n + 6 in
+  >   let a7 = n + 7 in let a8 = n + 8 in let a9 = n + 9 in
+  >   let a10 = n + 10 in let a11 = n + 11 in let a12 = n + 12 in
+  >   let s1 = a1 + a2 in let s2 = s1 + a3 in let s3 = s2 + a4 in
+  >   let s4 = s3 + a5 in let s5 = s4 + a6 in let s6 = s5 + a7 in
+  >   let s7 = s6 + a8 in let s8 = s7 + a9 in let s9 = s8 + a10 in
+  >   let sum = s9 + a11 in target a12 sum
+  > in
+  > print_int (caller 0)
+  > EOF
+  $ ../../compiler.exe spilled.ml > spilled.S
+  $ grep -Eq 'ld t0, [0-9]+\(s0\)' spilled.S
+  $ riscv64-linux-gnu-as -march=rv64gc spilled.S -o spilled.o
+  $ riscv64-linux-gnu-gcc -nostartfiles spilled.o runtime.o gc.o tuple.o closure.o -o spilled.exe
+  $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./spilled.exe
+  1266
