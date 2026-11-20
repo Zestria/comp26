@@ -32,6 +32,7 @@ module Monad = struct
     ; fresh_counter : int
     ; allocation : Regalloc.program
     ; frame : Regalloc.allocation
+    ; env : symbol_entry SMap.t
     }
 
   type 'a t = state -> ('a * state, error) result
@@ -99,6 +100,7 @@ module Monad = struct
       ; fresh_counter = 0
       ; allocation = empty_program
       ; frame = empty_frame
+      ; env = SMap.empty
       }
     in
     match program initial_state with
@@ -122,6 +124,12 @@ module Monad = struct
   ;;
 
   let current_frame : Regalloc.allocation t = fun state -> Ok (state.frame, state)
+
+  let get_env : symbol_entry SMap.t t = fun state -> Ok (state.env, state)
+  let set_env (env : symbol_entry SMap.t) : unit t = fun state -> Ok ((), { state with env })
+  let update_env (f : symbol_entry SMap.t -> symbol_entry SMap.t) : unit t =
+    fun state -> Ok ((), { state with env = f state.env })
+  ;;
 
   let alloc (var : string) : operand t =
     fun state ->
@@ -164,9 +172,21 @@ let rec combine l1 l2 =
   | _, _ -> []
 ;;
 
+let rec collect_top_functions acc = function
+  | Anf.ALet
+      ( SchonfinkelML_frontend.Common.Recursive
+      , name
+      , Anf.ACExpr (Anf.CAbstr (v, rhs))
+      , body ) ->
+    let _, _, count = get_all_variables [ v ] 1 rhs in
+    collect_top_functions ((name, count) :: acc) body
+  | _ -> List.rev acc
+;;
+
 let get_rtl anf =
   let open Monad in
-  let materialize temp env = function
+  let materialize temp imm =
+    match imm with
     | Anf.ImmNum n ->
       let* () = emit (li temp n) in
       return temp
@@ -177,6 +197,7 @@ let get_rtl anf =
       let* () = emit (li temp 0) in
       return temp
     | Anf.ImmId name ->
+      let* env = get_env in
       (match SMap.find_opt name env with
        | Some (Reg (Phys reg)) -> return (Phys reg)
        | Some (Reg (Spill slot)) ->
@@ -194,28 +215,32 @@ let get_rtl anf =
   in
   let store_result dst = if dst = Phys A0 then return () else move dst (Phys A0) in
   let caller_saved_operands = List.map (fun r -> Phys r) caller_saved in
-  let live_caller_saved env dst =
-    SMap.fold
-      (fun _ entry acc ->
-         match entry with
-         | Reg r
-           when r <> dst
-                && r <> Phys RA
-                && List.mem r caller_saved_operands
-                && not (List.mem r acc) -> r :: acc
-         | _ -> acc)
-      env
-      []
+  let live_caller_saved dst =
+    let* env = get_env in
+    let acc =
+      SMap.fold
+        (fun _ entry acc ->
+           match entry with
+           | Reg r
+             when r <> dst
+                  && r <> Phys RA
+                  && List.mem r caller_saved_operands
+                  && not (List.mem r acc) -> r :: acc
+           | _ -> acc)
+        env
+        []
+    in
+    return acc
   in
-  let compile_call env dst f args =
-    let saved = live_caller_saved env dst in
+  let compile_call dst f args =
+    let* saved = live_caller_saved dst in
     let args_bytes = 8 * List.length args in
     let frame = align16 (args_bytes + (8 * List.length saved)) in
     let* () = emit (addi (Phys SP) (Phys SP) (-frame)) in
     let* () =
       iteri_m
         (fun i arg ->
-           let* operand = materialize (Phys T0) env arg in
+           let* operand = materialize (Phys T0) arg in
            emit (sd operand (Phys SP) (8 * i)))
         args
     in
@@ -234,15 +259,15 @@ let get_rtl anf =
     in
     emit (addi (Phys SP) (Phys SP) frame)
   in
-  let compile_mk_closure env dst f arity args =
-    let saved = live_caller_saved env dst in
+  let compile_mk_closure dst f arity args =
+    let* saved = live_caller_saved dst in
     let caps_bytes = 16 * List.length args in
     let frame = align16 (caps_bytes + (8 * List.length saved)) in
     let* () = emit (addi (Phys SP) (Phys SP) (-frame)) in
     let* () =
       iteri_m
         (fun i arg ->
-           let* operand = materialize (Phys T0) env arg in
+           let* operand = materialize (Phys T0) arg in
            let* () = emit (sd (Phys Zero) (Phys SP) (16 * i)) in
            emit (sd operand (Phys SP) ((16 * i) + 8)))
         args
@@ -261,23 +286,23 @@ let get_rtl anf =
     in
     emit (addi (Phys SP) (Phys SP) frame)
   in
-  let compile_apply_closure env dst f args =
+  let compile_apply_closure dst f args =
     let n = List.length args in
     if n > 2
     then error (Unsupported "apply with more than 2 arguments")
     else (
-      let saved = live_caller_saved env dst in
+      let* saved = live_caller_saved dst in
       let args_bytes = 8 * (1 + n) in
       let frame = align16 (args_bytes + (8 * List.length saved)) in
       let* () = emit (addi (Phys SP) (Phys SP) (-frame)) in
       let* () =
-        let* operand = materialize (Phys T0) env f in
+        let* operand = materialize (Phys T0) f in
         emit (sd operand (Phys SP) 0)
       in
       let* () =
         iteri_m
           (fun i arg ->
-             let* operand = materialize (Phys T0) env arg in
+             let* operand = materialize (Phys T0) arg in
              emit (sd operand (Phys SP) (8 * (i + 1))))
           args
       in
@@ -300,9 +325,9 @@ let get_rtl anf =
       in
       emit (addi (Phys SP) (Phys SP) frame))
   in
-  let compile_binop env dst op lhs rhs =
-    let* rs1 = materialize (Phys T0) env lhs in
-    let* rs2 = materialize (Phys T1) env rhs in
+  let compile_binop dst op lhs rhs =
+    let* rs1 = materialize (Phys T0) lhs in
+    let* rs2 = materialize (Phys T1) rhs in
     let target =
       match dst with
       | Phys _ -> dst
@@ -364,13 +389,13 @@ let get_rtl anf =
     let* () = emit (ld (Phys RA) (Phys SP) (size - 8)) in
     emit (addi (Phys SP) (Phys SP) size)
   in
-  let compile_tail_call env f args =
+  let compile_tail_call f args =
     let staging_size = align16 (8 * List.length args) in
     let* () = emit (addi (Phys SP) (Phys SP) (-staging_size)) in
     let* () =
       iteri_m
         (fun i arg ->
-           let* operand = materialize (Phys T0) env arg in
+           let* operand = materialize (Phys T0) arg in
            emit (sd operand (Phys SP) (8 * i)))
         args
     in
@@ -393,67 +418,79 @@ let get_rtl anf =
       let* () = emit (addi (Phys SP) (Phys SP) (-size)) in
       emit (mv (Phys S0) (Phys SP))
   in
-  let rec compile_aexpr env dst ~tail =
+  let rec compile_aexpr dst ~tail =
     let open Anf in
     function
-    | ALet (_, name, ACExpr (CAbstr (v, rhs)), body)
-      when VarSet.is_empty
-             (VarSet.filter
-                (fun x ->
-                   x <> name
-                   &&
-                   match SMap.find_opt x env with
-                   | Some (Function _) -> false
-                   | _ -> true)
-                (fv_aexpr (ACExpr (CAbstr (v, rhs))))) ->
-      let vars, func_body, count = get_all_variables [ v ] 1 rhs in
-      let env = SMap.add name (Function count) env in
-      let new_env =
-        List.fold_left
-          (fun env (var, reg) -> SMap.add var (Reg (Phys reg)) env)
-          env
-          (combine (List.rev vars) arg_registers)
+    | ALet (_, name, ACExpr (CAbstr (v, rhs)), body) ->
+      let* env = get_env in
+      let fvs =
+        VarSet.filter
+          (fun x ->
+             x <> name
+             &&
+             match SMap.find_opt x env with
+             | Some (Function _) -> false
+             | _ -> true)
+          (fv_aexpr (ACExpr (CAbstr (v, rhs))))
       in
-      let* () =
-        function_
-          name
-          (let* frame = current_frame in
-           let* () = emit_prologue frame in
-           let* () = compile_aexpr new_env (Phys A0) ~tail:true func_body in
-           let* () = emit_epilogue frame in
-           emit ret)
-      in
-      compile_aexpr env dst ~tail body
+      if not (VarSet.is_empty fvs)
+      then (
+        let* reg = alloc name in
+        let* () = update_env (fun env -> SMap.add name (Reg reg) env) in
+        let* () = compile_aexpr reg ~tail:false (ACExpr (CAbstr (v, rhs))) in
+        compile_aexpr dst ~tail body)
+      else (
+        let vars, func_body, count = get_all_variables [ v ] 1 rhs in
+        let* () = update_env (fun env -> SMap.add name (Function count) env) in
+        let* env = get_env in
+        let new_env =
+          List.fold_left
+            (fun env (var, reg) -> SMap.add var (Reg (Phys reg)) env)
+            env
+            (combine (List.rev vars) arg_registers)
+        in
+        let* () = set_env new_env in
+        let* () =
+          function_
+            name
+            (let* frame = current_frame in
+             let* () = emit_prologue frame in
+             let* () = compile_aexpr (Phys A0) ~tail:true func_body in
+             let* () = emit_epilogue frame in
+             emit ret)
+        in
+        compile_aexpr dst ~tail body)
     | ALet (_, name, rhs, body) ->
       let* reg = alloc name in
-      let env = SMap.add name (Reg reg) env in
-      let* () = compile_aexpr env reg ~tail:false rhs in
-      compile_aexpr env dst ~tail body
-    | ACExpr (CBinop (op, lhs, rhs)) -> compile_binop env dst op lhs rhs
+      let* () = update_env (fun env -> SMap.add name (Reg reg) env) in
+      let* () = compile_aexpr reg ~tail:false rhs in
+      compile_aexpr dst ~tail body
+    | ACExpr (CBinop (op, lhs, rhs)) -> compile_binop dst op lhs rhs
     | ACExpr (CImmExpr imm) ->
       let temp =
         match dst with
         | Phys _ -> dst
         | Spill _ -> Phys T0
       in
-      let* src = materialize temp env imm in
+      let* src = materialize temp imm in
       if src = dst then return () else move dst src
     | ACExpr (CIfExpr (cond, then_branch, else_branch)) ->
-      let* cond_reg = materialize (Phys T0) env cond in
+      let* cond_reg = materialize (Phys T0) cond in
       let* else_lbl = fresh_label "if_else" in
       let* end_lbl = fresh_label "if_end" in
       let* () = emit (beq cond_reg (Phys Zero) else_lbl) in
-      let* () = compile_aexpr env dst ~tail then_branch in
+      let* () = compile_aexpr dst ~tail then_branch in
       let* () = emit (jal (Phys Zero) end_lbl) in
       let* () = label else_lbl in
-      let* () = compile_aexpr env dst ~tail else_branch in
+      let* () = compile_aexpr dst ~tail else_branch in
       let* () = label end_lbl in
       return ()
     | ACExpr (CAbstr (v, body)) -> error (Unsupported "closures")
     | ACExpr (CApp (ImmId f, y, [])) when f = "print_int" ->
-      compile_call env dst "schoml_print_int" [ y ]
+      compile_call dst "schoml_print_int" [ y ]
     | ACExpr (CApp (head, y, z)) ->
       let args = y :: z in
+      let* env = get_env in
       let arity_of f =
         match SMap.find_opt f env with
         | Some (Function n) -> Some n
@@ -461,16 +498,23 @@ let get_rtl anf =
       in
       (match Closures.classify ~arity_of head (List.length args) with
        | Closures.Direct f ->
-         if tail then compile_tail_call env f args else compile_call env dst f args
-       | Closures.Partial (f, arity) -> compile_mk_closure env dst f arity args
+         if tail then compile_tail_call f args else compile_call dst f args
+       | Closures.Partial (f, arity) -> compile_mk_closure dst f arity args
        | Closures.Over _ -> error (Unsupported "over-application")
-       | Closures.Unknown -> compile_apply_closure env dst head args)
+       | Closures.Unknown -> compile_apply_closure dst head args)
   in
-  let env = SMap.empty in
+  let top_functions = collect_top_functions [] anf in
+  let initial_env =
+    List.fold_left
+      (fun env (name, arity) -> SMap.add name (Function arity) env)
+      SMap.empty
+      top_functions
+  in
   (let* () = allocate_registers anf in
    let* frame = current_frame in
    let* () = start_frame frame in
-   let* () = compile_aexpr env (Phys T0) ~tail:false anf in
+   let* () = set_env initial_env in
+   let* () = compile_aexpr (Phys T0) ~tail:false anf in
    let* () = emit (li (Phys A7) 94) in
    let* () = emit (mv (Phys A0) (Phys Zero)) in
    emit ecall)

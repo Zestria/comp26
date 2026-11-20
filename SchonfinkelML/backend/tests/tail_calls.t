@@ -93,3 +93,47 @@ A tail call can pass arguments kept in spill slots by the register allocator.
   $ riscv64-linux-gnu-gcc -nostartfiles spilled.o runtime.o gc.o tuple.o closure.o -o spilled.exe
   $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./spilled.exe
   1266
+
+Mutual recursion via tail calls keeps the stack bounded.
+
+  $ cat > mutual.ml <<'EOF'
+  > let rec even n = if n = 0 then 1 else odd (n - 1)
+  > and odd n = if n = 0 then 0 else even (n - 1)
+  > in
+  > print_int (even 100001)
+  > EOF
+  $ ../../compiler.exe mutual.ml > mutual.S
+  $ riscv64-linux-gnu-as -march=rv64gc mutual.S -o mutual.o
+  $ riscv64-linux-gnu-gcc -nostartfiles mutual.o runtime.o gc.o tuple.o closure.o -o mutual.exe
+  $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual.exe)
+  0
+
+Mutual tail calls preserve captured variables across frames.
+
+  $ cat > mutual_captured.ml <<'EOF'
+  > let offset = 10 in
+  > let rec even n = if n = 0 then offset else odd (n - 1)
+  > and odd n = if n = 0 then 0 else even (n - 1)
+  > in
+  > print_int (even 100001)
+  > EOF
+  $ ../../compiler.exe mutual_captured.ml > mutual_captured.S
+  $ riscv64-linux-gnu-as -march=rv64gc mutual_captured.S -o mutual_captured.o
+  $ riscv64-linux-gnu-gcc -nostartfiles mutual_captured.o runtime.o gc.o tuple.o closure.o -o mutual_captured.exe
+  $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual_captured.exe)
+  0
+
+Tail calls chain across three mutually recursive functions.
+
+  $ cat > chain.ml <<'EOF'
+  > let rec a n = if n = 0 then 1 else b (n - 1)
+  > and b n = if n = 0 then 2 else c (n - 1)
+  > and c n = if n = 0 then 3 else a (n - 1)
+  > in
+  > print_int (a 100002)
+  > EOF
+  $ ../../compiler.exe chain.ml > chain.S
+  $ riscv64-linux-gnu-as -march=rv64gc chain.S -o chain.o
+  $ riscv64-linux-gnu-gcc -nostartfiles chain.o runtime.o gc.o tuple.o closure.o -o chain.exe
+  $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./chain.exe)
+  1

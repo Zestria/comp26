@@ -78,6 +78,7 @@ module Monad : sig
     ; fresh_counter : int
     ; allocation : Regalloc.program
     ; frame : Regalloc.allocation
+    ; env : symbol_entry SMap.t
     }
 
   type 'a t = state -> ('a * state, Common.error) result
