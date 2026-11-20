@@ -39,6 +39,13 @@ let rec occurs_free name bound = function
       | NotRecursive -> bound
     in
     occurs_free name bound_rhs rhs || occurs_free name (StringSet.add x bound) body
+  | LetRec (first, rest, body) ->
+    let names = List.map fst (first :: rest) in
+    let bound' = List.fold_left (fun acc n -> StringSet.add n acc) bound names in
+    let rhs_ok =
+      List.for_all (fun (_, rhs) -> occurs_free name bound' rhs) (first :: rest)
+    in
+    rhs_ok || occurs_free name bound' body
 ;;
 
 let rec check_expr bound = function
@@ -61,6 +68,19 @@ let rec check_expr bound = function
     let bound = StringSet.add x bound in
     let* () = check_expr bound rhs in
     check_expr bound body
+  | LetRec (first, rest, body) ->
+    let bindings = first :: rest in
+    let names = List.map fst bindings in
+    let bound' = List.fold_left (fun acc n -> StringSet.add n acc) bound names in
+    let* () =
+      List.fold_left
+        (fun acc (_, rhs) ->
+           let* () = acc in
+           check_expr bound' rhs)
+        (Ok ())
+        bindings
+    in
+    check_expr bound' body
 ;;
 
 let check ?(globals = []) expr =

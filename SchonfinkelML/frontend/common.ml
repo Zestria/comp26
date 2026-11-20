@@ -12,6 +12,7 @@ type token =
   | ELSE
   | LET
   | REC
+  | AND
   | IN
   | IDENT of string
   | INT of int
@@ -50,11 +51,13 @@ type expr =
   | Const of literal
   | App of expr * expr
   | Let of let_flag * string * expr * expr
+  | LetRec of (string * expr) * (string * expr) list * expr
   | If of expr * expr * expr
   | Abstr of string * expr
 
 type structure_item =
   | StrLet of let_flag * string * expr
+  | StrLetRec of (string * expr) * (string * expr) list
   | StrEval of expr
 
 type program = structure_item list
@@ -62,6 +65,7 @@ type program = structure_item list
 (* Smart constructors, prefer them instead of ordinary ones *)
 
 let eletrec v e1 e2 = Let (Recursive, v, e1, e2)
+let eletrecs first rest body = LetRec (first, rest, body)
 let elet v e1 e2 = Let (NotRecursive, v, e1, e2)
 let econsti i = Const (LitInt i)
 let eident i = Ident i
@@ -79,6 +83,7 @@ let elt a b = App (App (Ident "<", a), b)
 let egt a b = App (App (Ident ">", a), b)
 let eeq a b = App (App (Ident "=", a), b)
 let euminus a = App (Ident "-", a)
+let rec_bindings (first, rest) = first :: rest
 
 let is_binop = function
   | "+" | "-" | "*" | "/" | "<" | ">" | "=" | "<=" | ">=" -> true
@@ -100,6 +105,7 @@ let pp_token ppf = function
   | ELSE -> Format.fprintf ppf "else"
   | LET -> Format.fprintf ppf "let"
   | REC -> Format.fprintf ppf "rec"
+  | AND -> Format.fprintf ppf "and"
   | IN -> Format.fprintf ppf "in"
   | IDENT s -> Format.fprintf ppf "%s" s
   | INT i -> Format.fprintf ppf "%d" i
@@ -133,13 +139,17 @@ let rec pp_expr ppf = function
     Format.fprintf ppf "@[<2>let rec %s =@ %a@ in@ %a@]" x pp_expr e1 pp_expr e2
   | Let (NotRecursive, x, e1, e2) ->
     Format.fprintf ppf "@[<2>let %s =@ %a@ in@ %a@]" x pp_expr e1 pp_expr e2
+  | LetRec ((name, e1), rest, e2) ->
+    Format.fprintf ppf "@[<2>let rec %s =@ %a" name pp_expr e1;
+    List.iter (fun (n, e) -> Format.fprintf ppf "@ and %s =@ %a" n pp_expr e) rest;
+    Format.fprintf ppf "@ in@ %a@]" pp_expr e2
   | If (e1, e2, e3) ->
     Format.fprintf ppf "@[<2>if %a then@ %a@ else@ %a@]" pp_expr e1 pp_expr e2 pp_expr e3
   | Abstr (v, e) -> Format.fprintf ppf "@[<2>fun %s -> %a@]" v pp_expr e
 
 and pp_atom_like ppf e =
   match e with
-  | Abstr _ | If _ | Let _ -> Format.fprintf ppf "(%a)" pp_expr e
+  | Abstr _ | If _ | Let _ | LetRec _ -> Format.fprintf ppf "(%a)" pp_expr e
   | App (App (Ident op, _), _) when is_binop op -> Format.fprintf ppf "(%a)" pp_expr e
   | Ident _ | Const _ | App _ -> pp_expr ppf e
 ;;
@@ -149,6 +159,9 @@ let string_of_expr e = Format.asprintf "%a" pp_expr e
 let pp_structure_item ppf = function
   | StrLet (Recursive, x, e) -> Format.fprintf ppf "let rec %s = %a" x pp_expr e
   | StrLet (NotRecursive, x, e) -> Format.fprintf ppf "let %s = %a" x pp_expr e
+  | StrLetRec ((name, e), rest) ->
+    Format.fprintf ppf "let rec %s = %a" name pp_expr e;
+    List.iter (fun (n, e) -> Format.fprintf ppf " and %s = %a" n pp_expr e) rest
   | StrEval e -> pp_expr ppf e
 ;;
 

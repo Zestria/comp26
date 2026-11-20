@@ -12,6 +12,7 @@ type token =
   | ELSE (** [else] *)
   | LET (** [let] *)
   | REC (** [rec] *)
+  | AND (** [and] *)
   | IN (** [in] *)
   | IDENT of string (** An identifier, as written in the source. *)
   | INT of int (** An integer literal. *)
@@ -44,11 +45,15 @@ type expr =
   | Const of literal (** A literal constant. *)
   | App of expr * expr (** Application [e1 e2]. *)
   | Let of let_flag * string * expr * expr (** [let x = e1 in e2]. *)
+  | LetRec of (string * expr) * (string * expr) list * expr
+  (** [let rec b1 and b2 and ... in e]. *)
   | If of expr * expr * expr (** [if e1 then e2 else e3]. *)
   | Abstr of string * expr (** [fun x -> e]. *)
 
 type structure_item =
   | StrLet of let_flag * string * expr (** A top-level [let] binding. *)
+  | StrLetRec of (string * expr) * (string * expr) list
+  (** A top-level [let rec b1 and b2 and ...]. *)
   | StrEval of expr (** A top-level expression to evaluate. *)
 
 (** A whole source file: its structure items in order. *)
@@ -57,6 +62,7 @@ type program = structure_item list
 (* Smart constructors, prefer them instead of ordinary ones *)
 
 val eletrec : string -> expr -> expr -> expr
+val eletrecs : string * expr -> (string * expr) list -> expr -> expr
 val elet : string -> expr -> expr -> expr
 val econsti : int -> expr
 val eident : string -> expr
@@ -74,6 +80,7 @@ val elt : expr -> expr -> expr
 val egt : expr -> expr -> expr
 val eeq : expr -> expr -> expr
 val euminus : expr -> expr
+val rec_bindings : (string * expr) * (string * expr) list -> (string * expr) list
 val is_binop : string -> bool
 val pp_literal : Format.formatter -> literal -> unit
 val pp_token : Format.formatter -> token -> unit

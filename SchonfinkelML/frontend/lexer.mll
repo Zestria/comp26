@@ -84,6 +84,7 @@ rule token = parse
   | "else"            { ELSE }
   | "let"             { LET }
   | "rec"             { REC }
+  | "and"             { AND }
   | "in"              { IN }
   | "fun"             { FUN }
   | "->"              { RIGHTARROW }
