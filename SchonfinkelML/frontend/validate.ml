@@ -58,7 +58,7 @@ let rec check_expr bound = function
     let* () = check_expr bound e2 in
     check_expr bound e3
   | Abstr (param, body) -> check_expr (StringSet.add param bound) body
-   | Let (NotRecursive, x, rhs, body)
+  | Let (NotRecursive, x, rhs, body)
     when (not (StringSet.mem x bound)) && occurs_free x bound rhs ->
     Error (Recursive_use_without_rec x)
   | Let (NotRecursive, x, rhs, body) ->

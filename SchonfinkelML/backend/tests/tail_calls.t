@@ -170,3 +170,20 @@ Tail mutual recursion does not overflow the stack even with deep recursion.
   $ riscv64-linux-gnu-gcc -nostartfiles mutual_tail.o runtime.o gc.o tuple.o closure.o -o mutual_tail.exe
   $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual_tail.exe)
   1
+
+Currently segfaults because of stack overflow
+  $ cat > unknown.ml <<'EOF'
+  > let countdown n =
+  >   let step self i =
+  >     if i < 1 then 0
+  >     else self self (i - 1)
+  >   in
+  >   step step n
+  > in
+  > let n = countdown 1000000 in
+  > print_int n
+  $ ../../compiler.exe unknown.ml > unknown.S
+  $ riscv64-linux-gnu-as -march=rv64gc unknown.S -o unknown.o
+  $ riscv64-linux-gnu-gcc -nostartfiles unknown.o runtime.o gc.o tuple.o closure.o -o unknown.exe
+  $ qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./unknown.exe
+  0
