@@ -171,7 +171,7 @@ Tail mutual recursion does not overflow the stack even with deep recursion.
   $ (ulimit -s 256; qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu max ./mutual_tail.exe)
   1
 
-Currently segfaults because of stack overflow
+Will not overflow because of tailrec for closures
   $ cat > unknown.ml <<'EOF'
   > let countdown n =
   >   let step self i =
