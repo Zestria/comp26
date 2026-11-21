@@ -328,6 +328,73 @@ let get_rtl anf =
       in
       emit (addi (Phys SP) (Phys SP) frame)
   in
+  let emit_prologue (frame : Regalloc.allocation) =
+    let size = frame_size frame in
+    let* () = emit (addi (Phys SP) (Phys SP) (-size)) in
+    let* () = emit (sd (Phys RA) (Phys SP) (size - 8)) in
+    let* () = emit (sd (Phys S0) (Phys SP) (size - 16)) in
+    let* () =
+      iteri_m
+        (fun i reg -> emit (sd (Phys reg) (Phys SP) (saved_offset size i)))
+        frame.saved
+    in
+    emit (mv (Phys S0) (Phys SP))
+  in
+  let emit_epilogue (frame : Regalloc.allocation) =
+    let size = frame_size frame in
+    let* () =
+      iteri_m
+        (fun i reg -> emit (ld (Phys reg) (Phys SP) (saved_offset size i)))
+        frame.saved
+    in
+    let* () = emit (ld (Phys S0) (Phys SP) (size - 16)) in
+    let* () = emit (ld (Phys RA) (Phys SP) (size - 8)) in
+    emit (addi (Phys SP) (Phys SP) size)
+  in
+  let compile_tail_apply_closure _dst f args =
+    let n = List.length args in
+    if n > 2
+    then error (Unsupported "apply with more than 2 arguments")
+    else (
+      let staging = align16 (8 * (1 + n)) in
+      let* tail_label = fresh_label "closure_tail" in
+      let* () = emit (addi (Phys SP) (Phys SP) (-staging)) in
+      let* () =
+        let* operand = materialize (Phys T0) f in
+        emit (sd operand (Phys SP) 0)
+      in
+      let* () =
+        iteri_m
+          (fun i arg ->
+             let* operand = materialize (Phys T0) arg in
+             emit (sd operand (Phys SP) (8 * (i + 1))))
+          args
+      in
+      (* Checking tags using AND operation to check LSB *)
+      let* () = emit (ld (Phys T0) (Phys SP) 0) in
+      let* () = emit (andi (Phys T1) (Phys T0) 1) in
+      let* () = emit (bne (Phys T1) (Phys Zero) tail_label) in
+      let* () =
+        iteri_m
+          (fun i _ -> emit (ld (Phys (List.nth arg_registers i)) (Phys SP) (8 * (i + 1))))
+          args
+      in
+      let* () = emit (addi (Phys SP) (Phys SP) staging) in
+      let* frame = current_frame in
+      let* () = emit_epilogue frame in
+      let* () = emit (jalr (Phys Zero) (Phys T0) 0) in
+      let* () = label tail_label in
+      let* () = emit (ld (Phys A0) (Phys SP) 0) in
+      let* () =
+        iteri_m
+          (fun i _ ->
+             emit (ld (Phys (List.nth arg_registers (i + 1))) (Phys SP) (8 * (i + 1))))
+          args
+      in
+      let* () = emit (addi (Phys SP) (Phys SP) staging) in
+      let* () = emit_epilogue frame in
+      emit (j (if n = 1 then "schoml_closure_apply1" else "schoml_closure_apply2")))
+  in
   let compile_binop dst op lhs rhs =
     let* rs1 = materialize (Phys T0) lhs in
     let* rs2 = materialize (Phys T1) rhs in
@@ -368,29 +435,6 @@ let get_rtl anf =
     match dst with
     | Phys _ -> return ()
     | Spill slot -> emit (sd target (Phys S0) (spill_offset slot))
-  in
-  let emit_prologue (frame : Regalloc.allocation) =
-    let size = frame_size frame in
-    let* () = emit (addi (Phys SP) (Phys SP) (-size)) in
-    let* () = emit (sd (Phys RA) (Phys SP) (size - 8)) in
-    let* () = emit (sd (Phys S0) (Phys SP) (size - 16)) in
-    let* () =
-      iteri_m
-        (fun i reg -> emit (sd (Phys reg) (Phys SP) (saved_offset size i)))
-        frame.saved
-    in
-    emit (mv (Phys S0) (Phys SP))
-  in
-  let emit_epilogue (frame : Regalloc.allocation) =
-    let size = frame_size frame in
-    let* () =
-      iteri_m
-        (fun i reg -> emit (ld (Phys reg) (Phys SP) (saved_offset size i)))
-        frame.saved
-    in
-    let* () = emit (ld (Phys S0) (Phys SP) (size - 16)) in
-    let* () = emit (ld (Phys RA) (Phys SP) (size - 8)) in
-    emit (addi (Phys SP) (Phys SP) size)
   in
   let compile_tail_call f args =
     let staging_size = align16 (8 * List.length args) in
@@ -500,10 +544,11 @@ let get_rtl anf =
         | _ -> None
       in
       (match Closures.classify ~arity_of head (List.length args) with
-       | Closures.Direct f ->
-         if tail then compile_tail_call f args else compile_call dst f args
+       | Closures.Direct f when tail -> compile_tail_call f args
+       | Closures.Direct f -> compile_call dst f args
        | Closures.Partial (f, arity) -> compile_mk_closure dst f arity args
        | Closures.Over _ -> error (Unsupported "over-application")
+       | Closures.Unknown when tail -> compile_tail_apply_closure dst head args
        | Closures.Unknown -> compile_apply_closure dst head args)
   in
   let top_functions = collect_top_functions [] anf in

@@ -109,6 +109,7 @@ type instr =
   | ECALL
   (* Pseudoinstructions *)
   | MV of operand * operand
+  | J of string
   | LI of operand * int
   | LA of operand * string
   | CALL of string
@@ -221,6 +222,7 @@ let sraw rd rs1 rs2 = ok (SRAW (rd, rs1, rs2))
 let ecall = ok ECALL
 let call sym = ok (CALL sym)
 let mv rd rs = ok (MV (rd, rs))
+let j label = ok (J label)
 let li rd imm = ok (LI (rd, imm))
 let la rd sym = with_label sym (fun l -> LA (rd, l))
 let nop = ok NOP

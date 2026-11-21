@@ -407,6 +407,7 @@ let write_instr fd = function
   | ECALL -> Printf.fprintf fd "\tecall\n"
   | MV (rd, rs) ->
     Printf.fprintf fd "\tmv %s, %s\n" (string_of_operand rd) (string_of_operand rs)
+  | J label -> Printf.fprintf fd "\tj %s\n" label
   | LI (rd, imm) -> Printf.fprintf fd "\tli %s, %d\n" (string_of_operand rd) imm
   | LA (rd, sym) -> Printf.fprintf fd "\tla %s, %s\n" (string_of_operand rd) sym
   | CALL sym -> Printf.fprintf fd "\tcall %s\n" sym

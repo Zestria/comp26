@@ -99,6 +99,7 @@ type instr =
   | SRAW of operand * operand * operand
   | ECALL
   | MV of operand * operand
+  | J of string
   | LI of operand * int
   | LA of operand * string
   | CALL of string
@@ -188,6 +189,7 @@ val sraw : operand -> operand -> operand -> (instr, 'a) result
 val ecall : (instr, 'a) result
 val call : string -> (instr, 'a) result
 val mv : operand -> operand -> (instr, 'a) result
+val j : string -> (instr, 'a) result
 val li : operand -> int -> (instr, 'a) result
 val la : operand -> string -> (instr, error) result
 val nop : (instr, 'a) result
