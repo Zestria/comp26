@@ -10,3 +10,9 @@
  (package MLate)
  (libraries MLate_frontend MLate_middleend))
 
+(test
+ (name test_lambda_lifting)
+ (modules test_lambda_lifting)
+ (package MLate)
+ (libraries MLate_frontend MLate_middleend))
+
