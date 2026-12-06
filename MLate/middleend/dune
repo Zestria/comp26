@@ -1,6 +1,6 @@
 (library
  (name MLate_middleend)
  (public_name MLate.middleend)
- (modules anf_ast anf free_vars simplify closure_ast closure)
- (modules_without_implementation anf_ast closure_ast)
+ (modules anf_ast anf free_vars simplify closure_ast closure lifted_ast lambda_lifting)
+ (modules_without_implementation anf_ast closure_ast lifted_ast)
  (libraries MLate_frontend))
