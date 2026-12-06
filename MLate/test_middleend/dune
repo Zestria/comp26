@@ -4,3 +4,9 @@
  (package MLate)
  (libraries MLate_frontend MLate_middleend))
 
+(test
+ (name test_closure)
+ (modules test_closure)
+ (package MLate)
+ (libraries MLate_frontend MLate_middleend))
+
