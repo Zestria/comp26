@@ -4,238 +4,287 @@
 
 (** SPDX-License-Identifier: LGPL-3.0-or-later *)
 
-[@@@ocaml.text "/*"]
+[@@@ocaml.text "*/"]
 
-let llvm_demo () =
-  let context = Llvm.global_context () in
-  let builder = Llvm.builder context in
-  let () = assert (Llvm_executionengine.initialize ()) in
-  let the_module = Llvm.create_module context "main" in
-  Llvm.set_target_triple "x86_64-pc-linux-gnu" the_module;
-  let _the_execution_engine = Llvm_executionengine.create the_module in
-  let module LL = (val LL.make context builder the_module) in
-  let i64_type = Llvm.i64_type context in
-  let void_type = Llvm.void_type context in
-  let ptr_type = Llvm.pointer_type context in
-  let prepare_main () =
-    let ( let* ) = Result.bind in
-    let* print_int = LL.lookup_func "print_int" in
-    let ft =
-      (* TODO main has special args *)
-      let args = Array.make 0 ptr_type in
-      Llvm.function_type i64_type args
-    in
-    let the_function = Llvm.declare_function "main" ft the_module in
-    (* Create a new basic block to start insertion into. *)
-    let bb = Llvm.append_block context "entry" the_function in
-    Llvm.position_at_end bb builder;
-    (* Add all arguments to the symbol table and create their allocas. *)
-    (* Finish off the function. *)
-    let (_ : Llvm.llvalue) =
-      LL.build_call
-        (Llvm.function_type void_type [| i64_type |])
-        print_int
-        [ Llvm.const_int i64_type 70 ]
-    in
-    let (_ : Llvm.llvalue) = Llvm.build_ret (Llvm.const_int i64_type 0) builder in
-    (* Validate the generated code, checking for consistency. *)
-    if Llvm_analysis.verify_function the_function
-    then Ok ()
-    else Error ("invalid function generated\n" ^ Llvm.string_of_llvalue the_function)
-    (* Optimize the function. *)
-    (* let (_ : bool) = Llvm.PassManager.run_function the_function the_fpm in *)
-    (* Llvm.dump_value the_function; *)
-  in
-  let _ =
-    Llvm.declare_function
-      "print_int"
-      (Llvm.function_type (Llvm.void_type context) [| i64_type |])
-      the_module
-  in
-  match prepare_main () with
-  | Ok () -> Llvm.print_module "out.ll" the_module
-  | Error message ->
-    prerr_endline message;
-    exit 1
-;;
+open MLate_frontend
+open MLate_middleend
+open MLate_backend
 
-module Cli_options = struct
-  type parser =
-    | Topdown
-    | Menhir
+(* ---------- Printers ---------- *)
 
-  type stage =
-    | Parsing
-    | Anf
-
-  type t =
-    { parser : parser
-    ; glued_keywords : bool
-    ; stop_after : stage
-    ; output : string
-    }
-
-  type action =
-    | Help
-    | Compile of t * string
-
-  let usage () =
-    print_endline
-      "Usage: compiler [--stop-after parsing|anf] [-o file|-] [-parsing topdown|menhir] \
-       [--glued-keywords] input.ml";
-    print_endline
-      "  --stop-after parsing|anf  Stop after the selected stage (default: parsing)";
-    print_endline
-      "  -o file|-                 Write the result to file or stdout (default: stdout)";
-    print_endline "  -parsing topdown|menhir  Select parser (default: topdown)";
-    print_endline "  --glued-keywords        Allow keywords inside words (topdown only)";
-    print_endline "  -h, --help           Show this help"
-  ;;
-
-  let read args =
-    let finish options input =
-      match options.parser, options.glued_keywords, input with
-      | Menhir, true, _ -> Error "--glued-keywords requires -parsing topdown"
-      | _, _, None -> Error "missing input file"
-      | _, _, Some file -> Ok (Compile (options, file))
-    in
-    let rec scan options input flags = function
-      | [] -> finish options input
-      | ("--help" | "-h") :: _ when flags -> Ok Help
-      | "--" :: rest when flags -> scan options input false rest
-      | "--stop-after" :: stage :: rest when flags ->
-        (match stage with
-         | "parsing" -> scan { options with stop_after = Parsing } input flags rest
-         | "anf" -> scan { options with stop_after = Anf } input flags rest
-         | _ -> Error ("unknown stage: " ^ stage ^ " (expected parsing or anf)"))
-      | [ "--stop-after" ] when flags -> Error "missing value for --stop-after"
-      | "-o" :: output :: rest
-        when flags && (output = "-" || not (String.starts_with ~prefix:"-" output)) ->
-        scan { options with output } input flags rest
-      | "-o" :: _ when flags -> Error "missing value for -o"
-      | "-parsing" :: name :: rest when flags ->
-        (match name with
-         | "topdown" -> scan { options with parser = Topdown } input flags rest
-         | "menhir" -> scan { options with parser = Menhir } input flags rest
-         | _ -> Error ("unknown parser: " ^ name ^ " (expected topdown or menhir)"))
-      | [ "-parsing" ] when flags -> Error "missing value for -parsing"
-      | "--glued-keywords" :: rest when flags ->
-        scan { options with glued_keywords = true } input flags rest
-      | arg :: _ when flags && String.starts_with ~prefix:"-" arg ->
-        Error ("unknown option: " ^ arg)
-      | file :: rest ->
-        (match input with
-         | None -> scan options (Some file) flags rest
-         | Some _ -> Error "expected one input file")
-    in
-    scan
-      { parser = Topdown; glued_keywords = false; stop_after = Parsing; output = "-" }
-      None
-      true
-      args
-  ;;
-end
-
-module Anf_output = struct
-  open MLate_middleend.Anf_ast
-
-  let rec_prefix = function
-    | Ast.Rec -> "rec "
-    | Ast.Nonrec -> ""
-  ;;
-
-  let operator = function
+let string_of_ast program =
+  let buf = Buffer.create 1024 in
+  let rec pp_binop = function
     | Ast.Plus -> "+"
     | Ast.Minus -> "-"
     | Ast.Times -> "*"
     | Ast.Lt -> "<"
+  in
+  let rec pp_expr prec = function
+    | Ast.Int n -> Buffer.add_string buf (string_of_int n)
+    | Ast.Var name -> Buffer.add_string buf name
+    | Ast.Fun (arg, body) ->
+      Buffer.add_string buf ("fun " ^ arg ^ " -> ");
+      pp_expr 0 body
+    | Ast.App (fn_, arg) ->
+      if prec > 0 then Buffer.add_char buf '(';
+      pp_expr 1 fn_;
+      Buffer.add_char buf ' ';
+      pp_expr 2 arg;
+      if prec > 0 then Buffer.add_char buf ')'
+    | Ast.Binop (op, left, right) ->
+      let op_prec =
+        match op with
+        | Ast.Plus | Ast.Minus -> 1
+        | Ast.Times -> 2
+        | Ast.Lt -> 0
+      in
+      if prec > op_prec then Buffer.add_char buf '(';
+      pp_expr (op_prec + 1) left;
+      Buffer.add_string buf (" " ^ pp_binop op ^ " ");
+      pp_expr (op_prec + 1) right;
+      if prec > op_prec then Buffer.add_char buf ')'
+    | Ast.If (cond, then_, else_) ->
+      Buffer.add_string buf "if ";
+      pp_expr 0 cond;
+      Buffer.add_string buf " then ";
+      pp_expr 0 then_;
+      Buffer.add_string buf " else ";
+      pp_expr 0 else_
+    | Ast.Let (binding, body) ->
+      Buffer.add_string buf "let ";
+      if binding.flag = Ast.Rec then Buffer.add_string buf "rec ";
+      Buffer.add_string buf (binding.name ^ " = ");
+      pp_expr 0 binding.value;
+      Buffer.add_string buf " in ";
+      pp_expr 0 body
+  in
+  let rec pp_binding (b : Ast.binding) =
+    Buffer.add_string buf "let ";
+    if b.flag = Ast.Rec then Buffer.add_string buf "rec ";
+    Buffer.add_string buf (b.name ^ " = ");
+    pp_expr 0 b.value
+  in
+  List.iter
+    (fun b ->
+       pp_binding b;
+       Buffer.add_char buf '\n')
+    program;
+  Buffer.contents buf
+;;
+
+let string_of_anf program =
+  let buf = Buffer.create 1024 in
+  let rec pp_binop = function
+    | Ast.Plus -> "+"
+    | Ast.Minus -> "-"
+    | Ast.Times -> "*"
+    | Ast.Lt -> "<"
+  in
+  let rec pp_immexpr = function
+    | Anf_ast.IInt n -> Buffer.add_string buf (string_of_int n)
+    | Anf_ast.IVar name -> Buffer.add_string buf name
+  in
+  let rec pp_cexpr = function
+    | Anf_ast.CImm imm -> pp_immexpr imm
+    | Anf_ast.CBinop (op, l, r) ->
+      Buffer.add_string buf ("(" ^ pp_binop op ^ " ");
+      pp_immexpr l;
+      Buffer.add_char buf ' ';
+      pp_immexpr r;
+      Buffer.add_char buf ')'
+    | Anf_ast.CApp (f, x) ->
+      Buffer.add_char buf '(';
+      pp_immexpr f;
+      Buffer.add_char buf ' ';
+      pp_immexpr x;
+      Buffer.add_char buf ')'
+    | Anf_ast.CFun (name, body) ->
+      Buffer.add_string buf ("(fun " ^ name ^ " -> ");
+      pp_aexpr body;
+      Buffer.add_char buf ')'
+    | Anf_ast.CIf (c, t, e) ->
+      Buffer.add_string buf "(if ";
+      pp_immexpr c;
+      Buffer.add_string buf " then ";
+      pp_aexpr t;
+      Buffer.add_string buf " else ";
+      pp_aexpr e;
+      Buffer.add_char buf ')'
+  and pp_aexpr = function
+    | Anf_ast.ACExpr c -> pp_cexpr c
+    | Anf_ast.ALet (flag, name, rhs, body) ->
+      Buffer.add_string buf "(let ";
+      if flag = Ast.Rec then Buffer.add_string buf "rec ";
+      Buffer.add_string buf (name ^ " = ");
+      pp_cexpr rhs;
+      Buffer.add_string buf " in ";
+      pp_aexpr body;
+      Buffer.add_char buf ')'
+  in
+  let rec pp_binding (b : Anf_ast.binding) =
+    Buffer.add_string buf "(let ";
+    if b.flag = Ast.Rec then Buffer.add_string buf "rec ";
+    Buffer.add_string buf (b.name ^ " = ");
+    pp_aexpr b.body;
+    Buffer.add_char buf ')';
+    Buffer.add_char buf '\n'
+  in
+  List.iter pp_binding program;
+  Buffer.contents buf
+;;
+
+(* ---------- CLI ---------- *)
+
+module Cli = struct
+  type parser =
+    | Topdown
+    | Menhir
+
+  type stop_after =
+    | Parsing
+    | Anf
+    | Riscv
+
+  type t =
+    { parser : parser
+    ; glued_keywords : bool
+    ; stop_after : stop_after
+    ; check_heap : bool
+    ; output : string option
+    ; input : string option
+    }
+
+  let default =
+    { parser = Topdown
+    ; glued_keywords = false
+    ; stop_after = Riscv
+    ; check_heap = false
+    ; output = None
+    ; input = None
+    }
   ;;
 
-  let atom out = function
-    | IInt n when n < 0 -> Format.fprintf out "(%d)" n
-    | IInt n -> Format.pp_print_int out n
-    | IVar name -> Format.pp_print_string out name
+  let usage () =
+    print_endline "Usage: compiler [options] input.ml";
+    print_endline "  -parsing topdown|menhir  Select parser (default: topdown)";
+    print_endline "  --glued-keywords        Allow keywords inside words (topdown only)";
+    print_endline "  --stop-after parsing|anf|riscv  Stop after stage (default: riscv)";
+    print_endline "  --check-heap            Emit heap limit checks";
+    print_endline "  -o FILE                 Output file (- for stdout, default: stdout)";
+    print_endline "  -h, --help              Show this help"
   ;;
 
-  let rec computation out = function
-    | CImm value -> atom out value
-    | CBinop (op, left, right) ->
-      Format.fprintf out "%a %s %a" atom left (operator op) atom right
-    | CApp (fn, arg) -> Format.fprintf out "%a %a" atom fn atom arg
-    | CFun (arg, body_expr) ->
-      Format.fprintf out "@[<hov 2>fun %s ->@ %a@]" arg body body_expr
-    | CIf (cond, yes, no) ->
-      Format.fprintf out "@[<hov 2>if %a then@ %a@ else@ %a@]" atom cond body yes body no
-
-  and body out = function
-    | ACExpr value -> computation out value
-    | ALet (flag, name, value, rest) ->
-      Format.fprintf
-        out
-        "let %s%s = %a in@ %a"
-        (rec_prefix flag)
-        name
-        computation
-        value
-        body
-        rest
+  let read args =
+    let rec scan acc = function
+      | [] ->
+        (match acc.parser, acc.glued_keywords, acc.input with
+         | Menhir, true, _ -> Error "--glued-keywords requires -parsing topdown"
+         | _, _, None -> Error "missing input file"
+         | _, _, Some _ -> Ok acc)
+      | "--help" :: _ | "-h" :: _ -> Ok { acc with input = Some "help" }
+      | "--" :: rest ->
+        (match rest with
+         | file :: rest -> scan { acc with input = Some file } rest
+         | [] -> Error "missing input file")
+      | "-parsing" :: name :: rest ->
+        (match name with
+         | "topdown" -> scan { acc with parser = Topdown } rest
+         | "menhir" -> scan { acc with parser = Menhir } rest
+         | _ -> Error ("unknown parser: " ^ name ^ " (expected topdown or menhir)"))
+      | [ "-parsing" ] -> Error "missing value for -parsing"
+      | "--glued-keywords" :: rest -> scan { acc with glued_keywords = true } rest
+      | "--stop-after" :: stage :: rest ->
+        (match stage with
+         | "parsing" -> scan { acc with stop_after = Parsing } rest
+         | "anf" -> scan { acc with stop_after = Anf } rest
+         | "riscv" -> scan { acc with stop_after = Riscv } rest
+         | _ -> Error ("unknown stage: " ^ stage ^ " (expected parsing, anf, or riscv)"))
+      | [ "--stop-after" ] -> Error "missing value for --stop-after"
+      | "--check-heap" :: rest -> scan { acc with check_heap = true } rest
+      | "-o" :: file :: rest -> scan { acc with output = Some file } rest
+      | [ "-o" ] -> Error "missing value for -o"
+      | "-" :: rest -> scan { acc with input = Some "-" } rest
+      | arg :: _ when String.starts_with ~prefix:"-" arg ->
+        Error ("unknown option: " ^ arg)
+      | file :: rest ->
+        (match acc.input with
+         | None -> scan { acc with input = Some file } rest
+         | Some _ -> Error "expected one input file")
+    in
+    scan default args
   ;;
 
-  let program out bindings =
-    List.iter
-      (fun { flag; name; body = expr } ->
-         Format.fprintf out "@[<hov 2>let %s%s =@ %a@]@." (rec_prefix flag) name body expr)
-      bindings
+  let execute opts =
+    match opts.input with
+    | Some "help" ->
+      usage ();
+      exit 0
+    | None -> Error "missing input file"
+    | Some file ->
+      let source =
+        if file = "-"
+        then In_channel.input_all stdin
+        else In_channel.with_open_bin file In_channel.input_all
+      in
+      let parse source =
+        match opts.parser with
+        | Topdown -> Topdown.parse_with ~glued_keywords:opts.glued_keywords source
+        | Menhir -> Bottomup.parse source
+      in
+      let parsed = parse source in
+      (match parsed with
+       | Error (`Parsing_error msg) -> Error msg
+       | Ok ast ->
+         if opts.stop_after = Parsing
+         then Ok (string_of_ast ast)
+         else (
+           match Anf.run ast with
+           | Error msg -> Error msg
+           | Ok anf ->
+             if opts.stop_after = Anf
+             then Ok (string_of_anf anf)
+             else (
+               let closure = Closure.run ~globals:[ "print_int" ] anf in
+               match Lambda_lifting.run closure with
+               | Error msg -> Error msg
+               | Ok lifted ->
+                 let asm =
+                   Codegen.generate ~check_heap:opts.check_heap lifted
+                 in
+                 (match asm with
+                  | Error msg -> Error msg
+                  | Ok asm -> Ok asm))))
   ;;
 end
 
-let stage_output (stage : Cli_options.stage) program =
-  match stage with
-  | Parsing -> Ok (Printf.sprintf "Parsed %d top-level bindings\n" (List.length program))
-  | Anf ->
-    Result.map (Format.asprintf "%a" Anf_output.program) (MLate_middleend.Anf.run program)
-;;
-
-let write_output path text =
-  let write out =
-    Out_channel.output_string out text;
-    Out_channel.flush out
-  in
-  match path with
-  | "-" -> write stdout
-  | file -> Out_channel.with_open_bin file write
-;;
-
-let report_error status message =
-  prerr_endline message;
-  exit status
-;;
-
-let frontend args =
-  match Cli_options.read args with
-  | Error message -> report_error 2 message
-  | Ok Help -> Cli_options.usage ()
-  | Ok (Compile (options, file)) ->
-    (try
-       let source = In_channel.with_open_bin file In_channel.input_all in
-       let parsed =
-         match options.parser with
-         | Topdown ->
-           MLate_frontend.Topdown.parse_with ~glued_keywords:options.glued_keywords source
-         | Menhir -> MLate_frontend.Bottomup.parse source
-       in
-       match parsed with
-       | Ok program ->
-         (match stage_output options.stop_after program with
-          | Ok text -> write_output options.output text
-          | Error message -> report_error 1 message)
-       | Error (`Parsing_error message) -> report_error 1 message
-     with
-     | Sys_error message -> report_error 1 message)
-;;
+(* ---------- Main ---------- *)
 
 let () =
   match Array.to_list Sys.argv with
-  | [] | [ _ ] -> llvm_demo ()
-  | _ :: args -> frontend args
+  | [] | [ _ ] ->
+    Cli.usage ();
+    exit 0
+  | _ :: args ->
+    (match Cli.read args with
+     | Error msg ->
+       prerr_endline msg;
+       exit 2
+     | Ok opts ->
+       (match Cli.execute opts with
+        | Error msg ->
+          prerr_endline msg;
+          exit 1
+        | Ok output ->
+          let out_ch =
+            match opts.output with
+            | Some "-" | None -> stdout
+            | Some file ->
+              (try open_out file with
+               | Sys_error msg ->
+                 prerr_endline msg;
+                 exit 1)
+          in
+          output_string out_ch output;
+          if out_ch <> stdout then close_out out_ch))
 ;;
