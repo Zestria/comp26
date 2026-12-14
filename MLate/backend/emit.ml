@@ -11,40 +11,46 @@
 
 open Asm
 
-type t =
-  { mutable items : item list
-  ; mutable label_counter : int
-  }
-[@@zanuda "-mutability_check"]
-(* накопитель линейный, наружу не торчит, пересоздаётся на компиляцию *)
+type state = { items : item list; label_counter : int }
 
-let create () = { items = []; label_counter = 0 }
+module StateResult = struct
+  type 'a t = state -> ('a * state, string) result
+  let return v s = Ok (v, s)
+  let fail msg _s = Error msg
+  let ( let* ) m f s =
+    match m s with Ok (v, s) -> f v s | Error e -> Error e
+  let ( let+ ) m f = let* v = m in return (f v)
+  let get s = Ok (s, s)
+  let put s _ = Ok ((), s)
+  let modify f s = Ok ((), f s)
+  let rec iter_m f = function
+    | [] -> return ()
+    | x :: xs -> let* () = f x in iter_m f xs
+  let run s0 m = m s0
+end
 
-let emit_instr t instr = t.items <- Instr instr :: t.items
-[@@zanuda "-mutability_check"]
-;;
+open StateResult
 
+let initial_state = { items = []; label_counter = 0 }
 
-let emit_label t name = t.items <- Label name :: t.items [@@zanuda "-mutability_check"]
+let emit_instr instr =
+  modify (fun s -> { s with items = Instr instr :: s.items })
 
-let emit_directive t dir = t.items <- Directive dir :: t.items
-[@@zanuda "-mutability_check"]
-;;
+let emit_label name =
+  modify (fun s -> { s with items = Label name :: s.items })
 
-let flush t =
-  let items = List.rev t.items in
-  t.items <- [];
-  items
-[@@zanuda "-mutability_check"]
-;;
+let emit_directive dir =
+  modify (fun s -> { s with items = Directive dir :: s.items })
 
+let flush =
+  let* s = get in
+  let* () = put { s with items = [] } in
+  return (List.rev s.items)
 
-let fresh_label t =
-  let n = t.label_counter in
-  t.label_counter <- n + 1;
-  Printf.sprintf ".L%d" n
-[@@zanuda "-mutability_check"]
-;;
+let fresh_label =
+  let* s = get in
+  let* () = put { s with label_counter = s.label_counter + 1 } in
+  return (Printf.sprintf ".L%d" s.label_counter)
 
 (* T4/T5/T6 зарезервированы под скретч эмиттера; кодоген их не использует. *)
 let scratch r1 r2 =
@@ -88,64 +94,64 @@ module Reg = struct
   let arg_regs = [ A0; A1; A2; A3; A4; A5; A6; A7 ]
 end
 
-let li64 t rd (imm : int64) = emit_instr t (Li (rd, imm))
+let li64 rd (imm : int64) = emit_instr (Li (rd, imm))
 
-let addi t rd rs1 imm =
+let addi rd rs1 imm =
   if fits12 imm
-  then emit_instr t (Addi (rd, rs1, imm))
+  then emit_instr (Addi (rd, rs1, imm))
   else (
     let s = scratch rs1 rs1 in
-    li64 t s (Int64.of_int imm);
-    emit_instr t (Add (rd, rs1, s)))
-;;
+    let* () = li64 s (Int64.of_int imm) in
+    let* () = emit_instr (Add (rd, rs1, s)) in
+    return ())
 
-let add t rd rs1 rs2 = emit_instr t (Add (rd, rs1, rs2))
-let sub t rd rs1 rs2 = emit_instr t (Sub (rd, rs1, rs2))
+let add rd rs1 rs2 = emit_instr (Add (rd, rs1, rs2))
+let sub rd rs1 rs2 = emit_instr (Sub (rd, rs1, rs2))
 
-let ld t rd rs1 offset =
+let ld rd rs1 offset =
   if fits12 offset
-  then emit_instr t (Ld (rd, { base = rs1; off = offset }))
+  then emit_instr (Ld (rd, { base = rs1; off = offset }))
   else (
     let s = scratch rs1 rs1 in
-    li64 t s (Int64.of_int offset);
-    emit_instr t (Add (s, rs1, s));
-    emit_instr t (Ld (rd, { base = s; off = 0 })))
-;;
+    let* () = li64 s (Int64.of_int offset) in
+    let* () = emit_instr (Add (s, rs1, s)) in
+    let* () = emit_instr (Ld (rd, { base = s; off = 0 })) in
+    return ())
 
 (* T4/T5/T6 зарезервированы под скретч эмиттера; кодоген их не использует. *)
-let sd t rs2 rs1 offset =
+let sd rs2 rs1 offset =
   if fits12 offset
-  then emit_instr t (Sd (rs2, { base = rs1; off = offset }))
+  then emit_instr (Sd (rs2, { base = rs1; off = offset }))
   else (
     let s = scratch rs1 rs2 in
-    li64 t s (Int64.of_int offset);
-    emit_instr t (Add (s, rs1, s));
-    emit_instr t (Sd (rs2, { base = s; off = 0 })))
-;;
+    let* () = li64 s (Int64.of_int offset) in
+    let* () = emit_instr (Add (s, rs1, s)) in
+    let* () = emit_instr (Sd (rs2, { base = s; off = 0 })) in
+    return ())
 
-let sb t rs2 rs1 offset =
+let sb rs2 rs1 offset =
   if fits12 offset
-  then emit_instr t (Sb (rs2, { base = rs1; off = offset }))
+  then emit_instr (Sb (rs2, { base = rs1; off = offset }))
   else (
     let s = scratch rs1 rs2 in
-    li64 t s (Int64.of_int offset);
-    emit_instr t (Add (s, rs1, s));
-    emit_instr t (Sb (rs2, { base = s; off = 0 })))
-;;
+    let* () = li64 s (Int64.of_int offset) in
+    let* () = emit_instr (Add (s, rs1, s)) in
+    let* () = emit_instr (Sb (rs2, { base = s; off = 0 })) in
+    return ())
 
-let mv t rd rs = emit_instr t (Mv (rd, rs))
-let j t label = emit_instr t (J label)
-let call t label = emit_instr t (Call label)
-let ret t = emit_instr t Ret
-let beqz t rs label = emit_instr t (Beqz (rs, label))
-let bnez t rs label = emit_instr t (Bnez (rs, label))
-let bltz t rs label = emit_instr t (Bltz (rs, label))
-let bgez t rs label = emit_instr t (Bgez (rs, label))
-let bgtz t rs label = emit_instr t (Bgtz (rs, label))
-let blez t rs label = emit_instr t (Blez (rs, label))
-let beq t rs1 rs2 label = emit_instr t (Beq (rs1, rs2, label))
-let blt t rs1 rs2 label = emit_instr t (Blt (rs1, rs2, label))
-let bge t rs1 rs2 label = emit_instr t (Bge (rs1, rs2, label))
-let mul t rd rs1 rs2 = emit_instr t (Mul (rd, rs1, rs2))
-let slt t rd rs1 rs2 = emit_instr t (Slt (rd, rs1, rs2))
-let la t rd sym = emit_instr t (La (rd, sym))
+let mv rd rs = emit_instr (Mv (rd, rs))
+let j label = emit_instr (J label)
+let call label = emit_instr (Call label)
+let ret = emit_instr Ret
+let beqz rs label = emit_instr (Beqz (rs, label))
+let bnez rs label = emit_instr (Bnez (rs, label))
+let bltz rs label = emit_instr (Bltz (rs, label))
+let bgez rs label = emit_instr (Bgez (rs, label))
+let bgtz rs label = emit_instr (Bgtz (rs, label))
+let blez rs label = emit_instr (Blez (rs, label))
+let beq rs1 rs2 label = emit_instr (Beq (rs1, rs2, label))
+let blt rs1 rs2 label = emit_instr (Blt (rs1, rs2, label))
+let bge rs1 rs2 label = emit_instr (Bge (rs1, rs2, label))
+let mul rd rs1 rs2 = emit_instr (Mul (rd, rs1, rs2))
+let slt rd rs1 rs2 = emit_instr (Slt (rd, rs1, rs2))
+let la rd sym = emit_instr (La (rd, sym))

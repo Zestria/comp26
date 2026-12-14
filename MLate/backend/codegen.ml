@@ -13,6 +13,7 @@ module Ast = MLate_frontend.Ast
 open Lifted_ast
 open Asm
 open Emit
+open Emit.StateResult
 open Runtime
 
 (* ---------- Helpers ---------- *)
@@ -192,287 +193,305 @@ let resolve env globals name =
 
 (* ---------- Codegen ---------- *)
 
-let rec gen_immexpr e globals env imm rd =
+let rec gen_immexpr globals env imm rd =
   match imm with
   | IInt n ->
-    Emit.li64 e rd (Int64.of_int n);
-    Ok ()
+    let* () = li64 rd (Int64.of_int n) in
+    return ()
   | IVar name ->
     (match resolve env globals name with
      | Ok (RLocal slot) ->
-       Emit.ld e rd Emit.Reg.sp (slot * 8);
-       Ok ()
+        let* () = ld rd Reg.sp (slot * 8) in
+        return ()
      | Ok (RGlobal name) ->
-       Emit.la e rd (global_name name);
-       Emit.ld e rd rd 0;
-       Ok ()
+        let* () = la rd (global_name name) in
+        let* () = ld rd rd 0 in
+        return ()
      | Ok RBuiltin ->
-       Emit.la e rd "closure_print_int";
-       Ok ()
-     | Error e -> Error e)
+        let* () = la rd "closure_print_int" in
+        return ()
+     | Error e -> fail e)
 ;;
 
-let rec gen_cbinop e globals env op left right =
-  Result.bind (gen_immexpr e globals env left Emit.Reg.t0) (fun () ->
-    match op with
-    | Ast.Plus ->
-      (match right with
-       | IInt n when fits12 n ->
-         Emit.addi e Emit.Reg.a0 Emit.Reg.t0 n;
-         Ok ()
-       | _ ->
-         Result.bind (gen_immexpr e globals env right Emit.Reg.t1) (fun () ->
-           Emit.add e Emit.Reg.a0 Emit.Reg.t0 Emit.Reg.t1;
-           Ok ()))
-    | Ast.Minus ->
-      (match right with
-       | IInt n when fits12 (-n) ->
-         Emit.addi e Emit.Reg.a0 Emit.Reg.t0 (-n);
-         Ok ()
-       | _ ->
-         Result.bind (gen_immexpr e globals env right Emit.Reg.t1) (fun () ->
-           Emit.sub e Emit.Reg.a0 Emit.Reg.t0 Emit.Reg.t1;
-           Ok ()))
-    | Ast.Times ->
-      Result.bind (gen_immexpr e globals env right Emit.Reg.t1) (fun () ->
-        Emit.mul e Emit.Reg.a0 Emit.Reg.t0 Emit.Reg.t1;
-        Ok ())
-    | Ast.Lt ->
-      Result.bind (gen_immexpr e globals env right Emit.Reg.t1) (fun () ->
-        Emit.slt e Emit.Reg.a0 Emit.Reg.t0 Emit.Reg.t1;
-        Ok ()))
+let rec gen_cbinop globals env op left right =
+  let* () = gen_immexpr globals env left Reg.t0 in
+  match op with
+  | Ast.Plus ->
+    (match right with
+     | IInt n when fits12 n ->
+        let* () = addi Reg.a0 Reg.t0 n in
+        return ()
+     | _ ->
+        let* () = gen_immexpr globals env right Reg.t1 in
+        let* () = add Reg.a0 Reg.t0 Reg.t1 in
+        return ())
+  | Ast.Minus ->
+    (match right with
+     | IInt n when fits12 (-n) ->
+        let* () = addi Reg.a0 Reg.t0 (-n) in
+        return ()
+     | _ ->
+        let* () = gen_immexpr globals env right Reg.t1 in
+        let* () = sub Reg.a0 Reg.t0 Reg.t1 in
+        return ())
+  | Ast.Times ->
+    let* () = gen_immexpr globals env right Reg.t1 in
+    let* () = mul Reg.a0 Reg.t0 Reg.t1 in
+    return ()
+  | Ast.Lt ->
+    let* () = gen_immexpr globals env right Reg.t1 in
+    let* () = slt Reg.a0 Reg.t0 Reg.t1 in
+    return ()
 ;;
 
 (* gen_aexpr, gen_fcexpr are mutually recursive *)
-let rec gen_aexpr check_heap e table globals env aexpr d =
+let rec gen_aexpr check_heap table globals env aexpr d =
   match aexpr with
-  | ACExpr cexpr -> gen_fcexpr check_heap e table globals env cexpr d
+  | ACExpr cexpr -> gen_fcexpr check_heap table globals env cexpr d
   | ALet (name, rhs, body) ->
-      Result.bind
-        (gen_fcexpr check_heap e table globals env rhs d)
-        (fun () ->
-           Emit.sd e Emit.Reg.a0 Emit.Reg.sp (d * 8);
-           gen_aexpr check_heap e table globals ((name, d) :: env) body (d + 1))
+      let* () = gen_fcexpr check_heap table globals env rhs d in
+      let* () = sd Reg.a0 Reg.sp (d * 8) in
+      gen_aexpr check_heap table globals ((name, d) :: env) body (d + 1)
 
-and gen_fcexpr check_heap e table globals env cexpr d =
+and gen_fcexpr check_heap table globals env cexpr d =
   match cexpr with
-  | CImm imm -> gen_immexpr e globals env imm Emit.Reg.a0
-  | CBinop (op, left, right) -> gen_cbinop e globals env op left right
-  | CIf (c, t, e_expr) -> gen_cif check_heap e table globals env c t e_expr d
-  | CPartialApply (label, args) -> gen_cpartial check_heap e table globals env label args
-  | CCall (label, args) -> gen_ccall e table globals env label args
-  | CApply (f, x) -> gen_capply e table globals env f x
-and gen_ccall e table globals env label args =
-  Result.bind (find_arity table label) (fun arity ->
-    if List.length args <> arity
-    then Error (Printf.sprintf "CCall %s: expected %d args, got %d" label arity (List.length args))
-    else
-      let rec load_args regs args =
-        match args, regs with
-        | [], _ -> Ok ()
-        | arg :: rest, reg :: regs' ->
-          Result.bind (gen_immexpr e globals env arg reg) (fun () ->
-            load_args regs' rest)
-        | _, [] -> Error "too many arguments"
-      in
-      Result.bind (load_args Emit.Reg.arg_regs args) (fun () ->
-        match List.assoc_opt label table with
-        | Some _ ->
-          Emit.call e (function_name label);
-          Ok ()
-        | None when label = "print_int" ->
-          Emit.call e "print_int";
-          Ok ()
-        | None -> Error ("unknown label: " ^ label)))
+  | CImm imm -> gen_immexpr globals env imm Reg.a0
+  | CBinop (op, left, right) -> gen_cbinop globals env op left right
+  | CIf (c, t, e_expr) -> gen_cif check_heap table globals env c t e_expr d
+  | CPartialApply (label, args) -> gen_cpartial check_heap table globals env label args
+  | CCall (label, args) -> gen_ccall table globals env label args
+  | CApply (f, x) -> gen_capply table globals env f x
+and gen_ccall table globals env label args =
+  (match find_arity table label with
+   | Error m -> fail m
+   | Ok arity ->
+      if List.length args <> arity
+      then fail (Printf.sprintf "CCall %s: expected %d args, got %d" label arity (List.length args))
+      else
+        let rec load_args regs args =
+          match args, regs with
+          | [], _ -> return ()
+          | arg :: rest, reg :: regs' ->
+            let* () = gen_immexpr globals env arg reg in
+            load_args regs' rest
+          | _, [] -> fail "too many arguments"
+        in
+        let* () = load_args Reg.arg_regs args in
+        (match List.assoc_opt label table with
+         | Some _ ->
+            let* () = call (function_name label) in
+            return ()
+         | None when label = "print_int" ->
+            let* () = call "print_int" in
+            return ()
+         | None -> fail ("unknown label: " ^ label)))
 
-and gen_cif check_heap e table globals env c t_expr e_expr d =
-  let label_else = Emit.fresh_label e in
-  let label_end = Emit.fresh_label e in
-  Result.bind (gen_immexpr e globals env c Emit.Reg.t0) (fun () ->
-    Emit.beqz e Emit.Reg.t0 label_else;
-    Result.bind (gen_aexpr check_heap e table globals env t_expr d) (fun () ->
-      Emit.j e label_end;
-      Emit.emit_label e label_else;
-      Result.bind
-        (gen_aexpr check_heap e table globals env e_expr d)
-        (fun () ->
-           Emit.emit_label e label_end;
-           Ok ())))
+and gen_cif check_heap table globals env c t_expr e_expr d =
+  let* label_else = fresh_label in
+  let* label_end = fresh_label in
+  let* () = gen_immexpr globals env c Reg.t0 in
+  let* () = beqz Reg.t0 label_else in
+  let* () = gen_aexpr check_heap table globals env t_expr d in
+  let* () = j label_end in
+  let* () = emit_label label_else in
+  let* () = gen_aexpr check_heap table globals env e_expr d in
+  let* () = emit_label label_end in
+  return ()
 
-and gen_capply e table globals env f x =
+and gen_capply table globals env f x =
   match f with
   | IVar name ->
     (match resolve env globals name with
+     | Error m -> fail m
      | Ok RBuiltin ->
-       Result.bind (gen_immexpr e globals env x Emit.Reg.a0) (fun () ->
-         Emit.call e "print_int";
-         Ok ())
+        let* () = gen_immexpr globals env x Reg.a0 in
+        let* () = call "print_int" in
+        return ()
      | Ok (RLocal slot) ->
-       Emit.ld e Emit.Reg.a0 Emit.Reg.sp (slot * 8);
-       Result.bind (gen_immexpr e globals env x Emit.Reg.a1) (fun () ->
-         Emit.call e "ml_apply";
-         Ok ())
+        let* () = ld Reg.a0 Reg.sp (slot * 8) in
+        let* () = gen_immexpr globals env x Reg.a1 in
+        let* () = call "ml_apply" in
+        return ()
      | Ok (RGlobal name) ->
-       Emit.la e Emit.Reg.a0 (global_name name);
-       Emit.ld e Emit.Reg.a0 Emit.Reg.a0 0;
-       Result.bind (gen_immexpr e globals env x Emit.Reg.a1) (fun () ->
-         Emit.call e "ml_apply";
-         Ok ())
-     | Error e -> Error e)
+        let* () = la Reg.a0 (global_name name) in
+        let* () = ld Reg.a0 Reg.a0 0 in
+        let* () = gen_immexpr globals env x Reg.a1 in
+        let* () = call "ml_apply" in
+        return ())
   | _ ->
-    Result.bind (gen_immexpr e globals env f Emit.Reg.a0) (fun () ->
-      Result.bind (gen_immexpr e globals env x Emit.Reg.a1) (fun () ->
-        Emit.call e "ml_apply";
-        Ok ()))
+    let* () = gen_immexpr globals env f Reg.a0 in
+    let* () = gen_immexpr globals env x Reg.a1 in
+    let* () = call "ml_apply" in
+    return ()
 
-and gen_cpartial check_heap e table globals env label args =
-  Result.bind (find_arity table label) (fun arity ->
-    let k = arity - 1 in
-    if List.length args <> k
-    then Error (Printf.sprintf "CPartialApply %s: expected %d args, got %d" label k (List.length args))
-    else if label = "print_int" && not (List.mem_assoc label table)
-    then (
-      (* builtin print_int: use closure_print_int, no allocation *)
-      Emit.la e Emit.Reg.a0 "closure_print_int";
-      Ok ())
-    else (
-      let size = align16 (16 + (8 * k)) in
-      Emit.mv e Emit.Reg.a0 Emit.Reg.s10;
-      Emit.addi e Emit.Reg.t3 Emit.Reg.s10 size;
-      if check_heap then Emit.blt e Emit.Reg.s11 Emit.Reg.t3 "ml_oom";
-      Emit.mv e Emit.Reg.s10 Emit.Reg.t3;
-      let code_sym = function_name label in
-      Emit.la e Emit.Reg.t0 code_sym;
-      Emit.sd e Emit.Reg.t0 Emit.Reg.a0 0;
-      Emit.li64 e Emit.Reg.t0 (Int64.of_int k);
-      Emit.sd e Emit.Reg.t0 Emit.Reg.a0 8;
-      let rec store_captures i = function
-        | [] -> Ok ()
-        | arg :: rest ->
-          Result.bind (gen_immexpr e globals env arg Emit.Reg.t0) (fun () ->
-            Emit.sd e Emit.Reg.t0 Emit.Reg.a0 (16 + (8 * i));
-            store_captures (i + 1) rest)
-      in
-      store_captures 0 args))
+and gen_cpartial check_heap table globals env label args =
+  (match find_arity table label with
+   | Error m -> fail m
+   | Ok arity ->
+      let k = arity - 1 in
+      if List.length args <> k
+      then fail (Printf.sprintf "CPartialApply %s: expected %d args, got %d" label k (List.length args))
+      else if label = "print_int" && not (List.mem_assoc label table)
+      then (
+        (* builtin print_int: use closure_print_int, no allocation *)
+        let* () = la Reg.a0 "closure_print_int" in
+        return ())
+      else (
+        let size = align16 (16 + (8 * k)) in
+        let* () = mv Reg.a0 Reg.s10 in
+        let* () = addi Reg.t3 Reg.s10 size in
+        let* () = if check_heap then blt Reg.s11 Reg.t3 "ml_oom" else return () in
+        let* () = mv Reg.s10 Reg.t3 in
+        let code_sym = function_name label in
+        let* () = la Reg.t0 code_sym in
+        let* () = sd Reg.t0 Reg.a0 0 in
+        let* () = li64 Reg.t0 (Int64.of_int k) in
+        let* () = sd Reg.t0 Reg.a0 8 in
+        let rec store_captures i = function
+          | [] -> return ()
+          | arg :: rest ->
+            let* () = gen_immexpr globals env arg Reg.t0 in
+            let* () = sd Reg.t0 Reg.a0 (16 + (8 * i)) in
+            store_captures (i + 1) rest
+        in
+        store_captures 0 args))
 ;;
 
-let gen_function check_heap e table globals (decl : code_decl)
-  : (unit, string) Result.t
-  =
+let gen_function check_heap table globals (decl : code_decl) : unit StateResult.t =
   let frame = analyze decl in
   let mangled = function_name decl.label in
-  Emit.emit_directive e (Globl mangled);
-  Emit.emit_label e mangled;
+  let* () = emit_directive (Globl mangled) in
+  let* () = emit_label mangled in
   (* Prologue *)
-  if frame.frame_size > 0
-  then
-    if fits12 (-frame.frame_size)
-    then Emit.addi e Emit.Reg.sp Emit.Reg.sp (-frame.frame_size)
-    else (
-      Emit.li64 e Emit.Reg.t6 (Int64.of_int frame.frame_size);
-      Emit.sub e Emit.Reg.sp Emit.Reg.sp Emit.Reg.t6);
-  if frame.needs_ra
-  then Emit.sd e Emit.Reg.ra Emit.Reg.sp (frame.slots_needed * 8);
+  let* () =
+    if frame.frame_size > 0
+    then
+      if fits12 (-frame.frame_size)
+      then addi Reg.sp Reg.sp (-frame.frame_size)
+      else (
+        let* () = li64 Reg.t6 (Int64.of_int frame.frame_size) in
+        sub Reg.sp Reg.sp Reg.t6)
+    else return ()
+  in
+  let* () =
+    if frame.needs_ra
+    then sd Reg.ra Reg.sp (frame.slots_needed * 8)
+    else return ()
+  in
   (* Store parameters *)
   let rec store_params regs = function
-    | [] -> Ok ()
+    | [] -> return ()
     | (_, slot) :: rest ->
       (match regs with
-       | [] -> Error "too many parameters"
+       | [] -> fail "too many parameters"
        | reg :: regs' ->
-         Emit.sd e reg Emit.Reg.sp (slot * 8);
+         let* () = sd reg Reg.sp (slot * 8) in
          store_params regs' rest)
   in
-  Result.bind (store_params Emit.Reg.arg_regs frame.param_slots) (fun () ->
-    let env = frame.param_slots in
-    let num_params = List.length decl.parameters in
-    Result.bind
-      (gen_aexpr check_heap e table globals env decl.body num_params)
-      (fun () ->
-         (* Epilogue *)
-         if frame.needs_ra
-         then Emit.ld e Emit.Reg.ra Emit.Reg.sp (frame.slots_needed * 8);
-         if frame.frame_size > 0
-         then
-           if fits12 frame.frame_size
-           then Emit.addi e Emit.Reg.sp Emit.Reg.sp frame.frame_size
-           else (
-             Emit.li64 e Emit.Reg.t6 (Int64.of_int frame.frame_size);
-             Emit.add e Emit.Reg.sp Emit.Reg.sp Emit.Reg.t6);
-         Emit.ret e;
-         Ok ()))
-;;
+  let* () = store_params Reg.arg_regs frame.param_slots in
+  let env = frame.param_slots in
+  let num_params = List.length decl.parameters in
+  let* () = gen_aexpr check_heap table globals env decl.body num_params in
+  (* Epilogue *)
+  let* () =
+    if frame.needs_ra
+    then ld Reg.ra Reg.sp (frame.slots_needed * 8)
+    else return ()
+  in
+  let* () =
+    if frame.frame_size > 0
+    then
+      if fits12 frame.frame_size
+      then addi Reg.sp Reg.sp frame.frame_size
+      else (
+        let* () = li64 Reg.t6 (Int64.of_int frame.frame_size) in
+        add Reg.sp Reg.sp Reg.t6)
+    else return ()
+  in
+  let* () = ret in
+  return ();;
 
-let gen_f_main check_heap e table globals bindings =
+let gen_f_main check_heap table globals bindings : unit StateResult.t =
   let max_slots = List.fold_left (fun acc b -> max acc (count_alet b.body)) 0 bindings in
   let needs_ra = List.exists (fun b -> has_call b.body) bindings in
   let frame_size = align16 ((8 * max_slots) + if needs_ra then 8 else 0) in
   let mangled = "f_main" in
-  Emit.emit_directive e (Globl mangled);
-  Emit.emit_label e mangled;
+  let* () = emit_directive (Globl mangled) in
+  let* () = emit_label mangled in
   (* Prologue *)
-  if frame_size > 0
-  then
-    if fits12 (-frame_size)
-    then Emit.addi e Emit.Reg.sp Emit.Reg.sp (-frame_size)
-    else (
-      Emit.li64 e Emit.Reg.t6 (Int64.of_int frame_size);
-      Emit.sub e Emit.Reg.sp Emit.Reg.sp Emit.Reg.t6);
-  if needs_ra then Emit.sd e Emit.Reg.ra Emit.Reg.sp (max_slots * 8);
+  let* () =
+    if frame_size > 0
+    then
+      if fits12 (-frame_size)
+      then addi Reg.sp Reg.sp (-frame_size)
+      else (
+        let* () = li64 Reg.t6 (Int64.of_int frame_size) in
+        sub Reg.sp Reg.sp Reg.t6)
+    else return ()
+  in
+  let* () = if needs_ra then sd Reg.ra Reg.sp (max_slots * 8) else return () in
   (* Generate each binding *)
   let rec gen_all = function
-    | [] -> Ok ()
+    | [] -> return ()
     | { name; body } :: rest ->
-      Result.bind (gen_aexpr check_heap e table globals [] body 0) (fun () ->
-        Emit.la e Emit.Reg.t2 (global_name name);
-        Emit.sd e Emit.Reg.a0 Emit.Reg.t2 0;
-        gen_all rest)
+      let* () = gen_aexpr check_heap table globals [] body 0 in
+      let* () = la Reg.t2 (global_name name) in
+      let* () = sd Reg.a0 Reg.t2 0 in
+      gen_all rest
   in
-  Result.bind (gen_all bindings) (fun () ->
-    (* Epilogue *)
-    if needs_ra then Emit.ld e Emit.Reg.ra Emit.Reg.sp (max_slots * 8);
+  let* () = gen_all bindings in
+  (* Epilogue *)
+  let* () = if needs_ra then ld Reg.ra Reg.sp (max_slots * 8) else return () in
+  let* () =
     if frame_size > 0
     then
       if fits12 frame_size
-      then Emit.addi e Emit.Reg.sp Emit.Reg.sp frame_size
+      then addi Reg.sp Reg.sp frame_size
       else (
-        Emit.li64 e Emit.Reg.t6 (Int64.of_int frame_size);
-        Emit.add e Emit.Reg.sp Emit.Reg.sp Emit.Reg.t6);
-    Emit.ret e;
-    Ok ())
-;;
+        let* () = li64 Reg.t6 (Int64.of_int frame_size) in
+        add Reg.sp Reg.sp Reg.t6)
+    else return ()
+  in
+  let* () = ret in
+  return ();;
 
 (* ---------- Main entry ---------- *)
 
 let generate ?(check_heap = false) program =
-  Result.bind (build_arities program) (fun table ->
+  match build_arities program with
+  | Error e -> Error e
+  | Ok table ->
     let globals = List.map (fun b -> b.name) program.bindings in
-    Result.bind (check_program program table) (fun () ->
-      let e = Emit.create () in
-      Emit.emit_directive e Text;
-      let rec gen_functions (funcs : code_decl list) : (unit, string) Result.t =
-        match funcs with
-        | [] -> Ok ()
-        | d :: rest ->
-          Result.bind (gen_function check_heap e table globals d) (fun () ->
-            gen_functions rest)
+    match check_program program table with
+    | Error e -> Error e
+    | Ok () ->
+      let computation =
+        let* () = emit_directive Text in
+        let rec gen_functions (funcs : code_decl list) : unit StateResult.t =
+          match funcs with
+          | [] -> return ()
+          | d :: rest ->
+            let* () = gen_function check_heap table globals d in
+            gen_functions rest
+        in
+        let* () = gen_functions program.functions in
+        let* () = gen_f_main check_heap table globals program.bindings in
+        (* Emit .bss for globals *)
+        let* items = flush in
+        let asm = Asm_printer.print_items items in
+        let bss =
+          if globals = []
+          then ""
+          else
+            Printf.sprintf
+              "\n.bss\n.balign 8\n%s"
+              (String.concat
+                 "\n"
+                 (List.map (fun name -> global_name name ^ ": .skip 8") globals))
+        in
+        return (Runtime.text ^ "\n" ^ asm ^ bss ^ "\n")
       in
-      Result.bind (gen_functions program.functions) (fun () ->
-        Result.bind
-          (gen_f_main check_heap e table globals program.bindings)
-          (fun () ->
-             (* Emit .bss for globals *)
-             let items = Emit.flush e in
-             let asm = Asm_printer.print_items items in
-             let bss =
-               if globals = []
-               then ""
-               else
-                 Printf.sprintf
-                   "\n.bss\n.balign 8\n%s"
-                   (String.concat
-                      "\n"
-                      (List.map (fun name -> global_name name ^ ": .skip 8") globals))
-             in
-             Ok (Runtime.text ^ "\n" ^ asm ^ bss ^ "\n")))))
+      match Emit.StateResult.run Emit.initial_state computation with
+      | Ok (out, _) -> Ok out
+      | Error e -> Error e
 ;;
