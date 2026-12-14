@@ -2,12 +2,13 @@ Help does not require an input file, even if other options would conflict.
 
   $ ../compiler.exe --help > help.txt
   $ cat help.txt
-  Usage: compiler [--stop-after parsing|anf] [-o file|-] [-parsing topdown|menhir] [--glued-keywords] input.ml
-    --stop-after parsing|anf  Stop after the selected stage (default: parsing)
-    -o file|-                 Write the result to file or stdout (default: stdout)
+  Usage: compiler [options] input.ml
     -parsing topdown|menhir  Select parser (default: topdown)
     --glued-keywords        Allow keywords inside words (topdown only)
-    -h, --help           Show this help
+    --stop-after parsing|anf|riscv  Stop after stage (default: riscv)
+    --check-heap            Emit heap limit checks
+    -o FILE                 Output file (- for stdout, default: stdout)
+    -h, --help              Show this help
   $ ../compiler.exe -h > short-help.txt
   $ cmp help.txt short-help.txt
   $ ../compiler.exe -parsing menhir --glued-keywords --help > conflict-help.txt
@@ -16,13 +17,10 @@ Help does not require an input file, even if other options would conflict.
 Options work before or after the input; the last parser selection wins.
 
   $ echo 'let x=1' > input.ml
-  $ ../compiler.exe -parsing topdown input.ml
-  Parsed 1 top-level bindings
-  $ ../compiler.exe input.ml -parsing menhir
-  Parsed 1 top-level bindings
+  $ ../compiler.exe -parsing topdown input.ml > /dev/null
+  $ ../compiler.exe input.ml -parsing menhir > /dev/null
   $ echo 'letx=1' > glued.ml
-  $ ../compiler.exe -parsing menhir glued.ml --glued-keywords -parsing topdown
-  Parsed 1 top-level bindings
+  $ ../compiler.exe -parsing menhir glued.ml --glued-keywords -parsing topdown > /dev/null
 
 Parsing reports success, and ANF prints the simplified program. The same text
 can go to stdout or a named file.
@@ -88,8 +86,7 @@ Argument errors exit with status 2.
 After --, arguments are filenames rather than options.
 
   $ echo 'let x=1' > --help
-  $ ../compiler.exe -- --help
-  Parsed 1 top-level bindings
+  $ ../compiler.exe -- --help > /dev/null
   $ ../compiler.exe --
   missing input file
   [2]

@@ -1,9 +1,18 @@
 (cram
  (package MLate)
  (deps 1.cpp)
- (applies_to 1))
+ (applies_to 1)
+ (enabled_if
+  (and
+   %{bin-available:clang++-18}
+   %{bin-available:opt-18}
+   %{bin-available:llvm-dis-18})))
 
 (cram
  (package MLate)
  (deps fac.cpp)
- (applies_to fac))
+ (applies_to fac)
+ (enabled_if
+  (and
+   %{bin-available:clang++-18}
+   %{bin-available:llvm-extract-18})))

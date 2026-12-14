@@ -1,6 +1,7 @@
 (cram
  (package MLate)
  (applies_to NewGVNtricky)
+ (enabled_if %{bin-available:opt-18})
  (deps NewGVNtricky.ll))
 
 (executable
