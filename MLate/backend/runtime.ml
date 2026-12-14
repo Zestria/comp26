@@ -4,7 +4,7 @@
 
 (** SPDX-License-Identifier: LGPL-3.0-or-later *)
 
-[@@@ocaml.text "*/"]
+[@@@ocaml.text "/*"]
 
 (** Текстовый рантайм: готовый ассемблер, вставляется в начало вывода. *)
 

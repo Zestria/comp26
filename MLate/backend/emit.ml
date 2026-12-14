@@ -4,7 +4,7 @@
 
 (** SPDX-License-Identifier: LGPL-3.0-or-later *)
 
-[@@@ocaml.text "*/"]
+[@@@ocaml.text "/*"]
 
 (** Эмиттер ассемблерного кода RISC-V 64.
     Накопитель Asm.item в обратном порядке, счётчик меток. *)

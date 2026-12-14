@@ -4,7 +4,7 @@
 
 (** SPDX-License-Identifier: LGPL-3.0-or-later *)
 
-[@@@ocaml.text "*/"]
+[@@@ocaml.text "/*"]
 
 (** Единый модуль кодогенерации RISC-V 64 (lp64d) без вспомогательных модулей. *)
 

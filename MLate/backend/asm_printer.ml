@@ -4,7 +4,7 @@
 
 (** SPDX-License-Identifier: LGPL-3.0-or-later *)
 
-[@@@ocaml.text "*/"]
+[@@@ocaml.text "/*"]
 
 (** Принтер для типизированного AST ассемблера. *)
 
