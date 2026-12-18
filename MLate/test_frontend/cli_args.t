@@ -2,8 +2,8 @@ Help does not require an input file, even if other options would conflict.
 
   $ ../compiler.exe --help > help.txt
   $ cat help.txt
-  Usage: compiler [--stop-after parsing|anf] [-o file|-] [-parsing topdown|menhir] [--glued-keywords] input.ml
-    --stop-after parsing|anf  Stop after the selected stage (default: parsing)
+  Usage: compiler [--stop-after parsing|anf|riscv] [-o file|-] [-parsing topdown|menhir] [--glued-keywords] input.ml
+    --stop-after parsing|anf|riscv  Stop after the selected stage (default: riscv)
     -o file|-                 Write the result to file or stdout (default: stdout)
     -parsing topdown|menhir  Select parser (default: topdown)
     --glued-keywords        Allow keywords inside words (topdown only)
@@ -16,12 +16,12 @@ Help does not require an input file, even if other options would conflict.
 Options work before or after the input; the last parser selection wins.
 
   $ echo 'let x=1' > input.ml
-  $ ../compiler.exe -parsing topdown input.ml
+  $ ../compiler.exe --stop-after parsing -parsing topdown input.ml
   Parsed 1 top-level bindings
-  $ ../compiler.exe input.ml -parsing menhir
+  $ ../compiler.exe --stop-after parsing input.ml -parsing menhir
   Parsed 1 top-level bindings
   $ echo 'letx=1' > glued.ml
-  $ ../compiler.exe -parsing menhir glued.ml --glued-keywords -parsing topdown
+  $ ../compiler.exe --stop-after parsing -parsing menhir glued.ml --glued-keywords -parsing topdown
   Parsed 1 top-level bindings
 
 Parsing reports success, and ANF prints the simplified program. The same text
@@ -70,7 +70,7 @@ Argument errors exit with status 2.
   missing value for --stop-after
   [2]
   $ ../compiler.exe --stop-after other input.ml
-  unknown stage: other (expected parsing or anf)
+  unknown stage: other (expected parsing, anf or riscv)
   [2]
   $ ../compiler.exe input.ml -o
   missing value for -o
@@ -84,11 +84,23 @@ Argument errors exit with status 2.
   $ ../compiler.exe input.ml input.ml
   expected one input file
   [2]
+  $ ../compiler.exe input.ml -
+  expected one input file
+  [2]
+  $ ../compiler.exe input.ml -- input.ml
+  expected one input file
+  [2]
+  $ ../compiler.exe -- input.ml --help
+  expected one input file
+  [2]
 
 After --, arguments are filenames rather than options.
 
   $ echo 'let x=1' > --help
-  $ ../compiler.exe -- --help
+  $ ../compiler.exe --stop-after parsing -- --help
+  Parsed 1 top-level bindings
+  $ cp input.ml help
+  $ ../compiler.exe --stop-after parsing -- help
   Parsed 1 top-level bindings
   $ ../compiler.exe --
   missing input file

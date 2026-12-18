@@ -67,6 +67,7 @@ module Cli_options = struct
   type stage =
     | Parsing
     | Anf
+    | Riscv
 
   type t =
     { parser : parser
@@ -81,10 +82,10 @@ module Cli_options = struct
 
   let usage () =
     print_endline
-      "Usage: compiler [--stop-after parsing|anf] [-o file|-] [-parsing topdown|menhir] \
+      "Usage: compiler [--stop-after parsing|anf|riscv] [-o file|-] [-parsing topdown|menhir] \
        [--glued-keywords] input.ml";
     print_endline
-      "  --stop-after parsing|anf  Stop after the selected stage (default: parsing)";
+      "  --stop-after parsing|anf|riscv  Stop after the selected stage (default: riscv)";
     print_endline
       "  -o file|-                 Write the result to file or stdout (default: stdout)";
     print_endline "  -parsing topdown|menhir  Select parser (default: topdown)";
@@ -107,7 +108,8 @@ module Cli_options = struct
         (match stage with
          | "parsing" -> scan { options with stop_after = Parsing } input flags rest
          | "anf" -> scan { options with stop_after = Anf } input flags rest
-         | _ -> Error ("unknown stage: " ^ stage ^ " (expected parsing or anf)"))
+         | "riscv" -> scan { options with stop_after = Riscv } input flags rest
+         | _ -> Error ("unknown stage: " ^ stage ^ " (expected parsing, anf or riscv)"))
       | [ "--stop-after" ] when flags -> Error "missing value for --stop-after"
       | "-o" :: output :: rest
         when flags && (output = "-" || not (String.starts_with ~prefix:"-" output)) ->
@@ -121,7 +123,7 @@ module Cli_options = struct
       | [ "-parsing" ] when flags -> Error "missing value for -parsing"
       | "--glued-keywords" :: rest when flags ->
         scan { options with glued_keywords = true } input flags rest
-      | arg :: _ when flags && String.starts_with ~prefix:"-" arg ->
+      | arg :: _ when flags && arg <> "-" && String.starts_with ~prefix:"-" arg ->
         Error ("unknown option: " ^ arg)
       | file :: rest ->
         (match input with
@@ -129,7 +131,7 @@ module Cli_options = struct
          | Some _ -> Error "expected one input file")
     in
     scan
-      { parser = Topdown; glued_keywords = false; stop_after = Parsing; output = "-" }
+      { parser = Topdown; glued_keywords = false; stop_after = Riscv; output = "-" }
       None
       true
       args
@@ -194,6 +196,12 @@ let stage_output (stage : Cli_options.stage) program =
   | Parsing -> Ok (Printf.sprintf "Parsed %d top-level bindings\n" (List.length program))
   | Anf ->
     Result.map (Format.asprintf "%a" Anf_output.program) (MLate_middleend.Anf.run program)
+  | Riscv ->
+    let open MLate_middleend in
+    let ( let* ) = Result.bind in
+    let* anf = Anf.run program in
+    let* lifted = Lambda_lifting.run (Closure.run ~globals:[ "print_int" ] anf) in
+    MLate_backend.Codegen.generate lifted
 ;;
 
 let write_output path text =
@@ -203,7 +211,13 @@ let write_output path text =
   in
   match path with
   | "-" -> write stdout
-  | file -> Out_channel.with_open_bin file write
+  | file ->
+    let out = Out_channel.open_bin file in
+    (match write out with
+     | () -> Out_channel.close out
+     | exception exn ->
+       Out_channel.close_noerr out;
+       raise exn)
 ;;
 
 let report_error status message =
@@ -217,7 +231,11 @@ let frontend args =
   | Ok Help -> Cli_options.usage ()
   | Ok (Compile (options, file)) ->
     (try
-       let source = In_channel.with_open_bin file In_channel.input_all in
+       let source =
+         if file = "-"
+         then In_channel.input_all stdin
+         else In_channel.with_open_bin file In_channel.input_all
+       in
        let parsed =
          match options.parser with
          | Topdown ->

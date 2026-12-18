@@ -1,0 +1,6 @@
+(cram
+ (package MLate)
+ (deps
+  ../compiler.exe
+  run.sh
+  (glob_files *.ml)))

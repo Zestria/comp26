@@ -39,15 +39,18 @@ let substitute env = function
 
 let fold_binop op left right =
   match left, right with
-  | IInt left, IInt right ->
+  | IInt x, IInt y ->
+    let x, y = Int64.of_int x, Int64.of_int y in
     let result =
       match op with
-      | Ast.Plus -> left + right
-      | Ast.Minus -> left - right
-      | Ast.Times -> left * right
-      | Ast.Lt -> if left < right then 1 else 0
+      | Ast.Plus -> Int64.add x y
+      | Ast.Minus -> Int64.sub x y
+      | Ast.Times -> Int64.mul x y
+      | Ast.Lt -> if x < y then 1L else 0L
     in
-    CImm (IInt result)
+    (* Leave RV64 results that do not fit an ANF integer literal for runtime. *)
+    let n = Int64.to_int result in
+    if Int64.of_int n = result then CImm (IInt n) else CBinop (op, left, right)
   | _ -> CBinop (op, left, right)
 ;;
 

@@ -8,6 +8,6 @@
  (package MLate)
  (name compiler)
  (modules compiler)
- (libraries MLate.LL MLate_frontend MLate_middleend)
+ (libraries MLate.LL MLate_frontend MLate_middleend MLate_backend)
  (instrumentation
   (backend bisect_ppx_ng)))

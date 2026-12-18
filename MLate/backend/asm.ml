@@ -1,0 +1,57 @@
+[@@@ocaml.text "/*"]
+
+(** Copyright 2021-2026, vyacheslavtech, jiroldini, f2busterenko and contributors *)
+
+(** SPDX-License-Identifier: LGPL-3.0-or-later *)
+
+[@@@ocaml.text "/*"]
+
+(** Типизированный AST ассемблера RISC-V 64. *)
+
+type reg =
+  | Ra
+  | Sp
+  | T0
+  | T1
+  | T2
+  | T3
+  | T4
+  | T5
+  | T6
+  | S10
+  | S11
+  | A0
+  | A1
+
+let fits12 x = x >= -2048 && x <= 2047
+
+type addr =
+  { base : reg
+  ; off : int
+  }
+
+type directive =
+  | Text
+  | Globl of string
+
+type instr =
+  | Li of reg * int64
+  | La of reg * string
+  | Mv of reg * reg
+  | Addi of reg * reg * int
+  | Add of reg * reg * reg
+  | Sub of reg * reg * reg
+  | Mul of reg * reg * reg
+  | Slt of reg * reg * reg
+  | Ld of reg * addr
+  | Sd of reg * addr
+  | Blt of reg * reg * string
+  | Beqz of reg * string
+  | J of string
+  | Call of string
+  | Ret
+
+type item =
+  | Instr of instr
+  | Label of string
+  | Directive of directive
