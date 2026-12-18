@@ -1,0 +1,16 @@
+# Every PR requires approval from the owner, regardless of changed paths.
+codereview:
+  need_ships: 1
+  ignore_self_ship: false
+  ignore_non_reviewers_block: false
+  auto_assign: true
+  disable_trust: true
+  rules:
+    - patterns:
+        - "**"
+      reviewers:
+        usernames:
+          - vyacheslavtech
+        assign: 1
+        need_ships: 1
+        ignore_self_ship: false

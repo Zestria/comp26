@@ -1,0 +1,44 @@
+# SourceCraft loads repository-wide branch policies from the default branch.
+# Keep the owner exception limited to the repository owner.
+branch_protection:
+  bypass:
+    usernames:
+      - vyacheslavtech
+
+  policies:
+    # Prevent history rewrites, including deleting and recreating a branch.
+    - target: branch
+      matches: "**"
+      message: "Developers cannot force-push or delete repository branches."
+      rules:
+        - prevent_force_push
+        - prevent_deletion
+
+    # Integration branches accept PR merges, with owner approval enforced
+    # separately in review.yaml. Only the owner may create these branches.
+    - target: branch
+      matches:
+        - "MLate/frontend"
+        - "MLate/backend"
+        - "MLate/middleend"
+      message: "Integration branches accept changes only through a PR approved by vyacheslavtech."
+      rules:
+        - prevent_creation
+        - prevent_non_pr_changes
+
+    # Developers may create and push to feature branches and merge approved
+    # PRs into integration branches. All remaining branches, including master
+    # and MLate/main, are reserved for the owner.
+    - target: branch
+      matches:
+        - "**"
+        - "!MLate/frontend-*"
+        - "!MLate/backend-*"
+        - "!MLate/middleend-*"
+        - "!MLate/frontend"
+        - "!MLate/backend"
+        - "!MLate/middleend"
+      message: "Work in MLate/frontend-*, MLate/backend-* or MLate/middleend-* branches. Other branches are reserved for the owner, except approved PR merges into the three integration branches."
+      rules:
+        - prevent_creation
+        - prevent_update
