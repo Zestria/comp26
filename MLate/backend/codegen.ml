@@ -245,20 +245,20 @@ let rec gen_cbinop globals env op left right =
 ;;
 
 (* gen_aexpr, gen_fcexpr are mutually recursive *)
-let rec gen_aexpr check_heap table globals env aexpr d =
+let rec gen_aexpr table globals env aexpr d =
   match aexpr with
-  | ACExpr cexpr -> gen_fcexpr check_heap table globals env cexpr d
+  | ACExpr cexpr -> gen_fcexpr table globals env cexpr d
   | ALet (name, rhs, body) ->
-      let* () = gen_fcexpr check_heap table globals env rhs d in
+      let* () = gen_fcexpr table globals env rhs d in
       let* () = sd Reg.a0 Reg.sp (d * 8) in
-      gen_aexpr check_heap table globals ((name, d) :: env) body (d + 1)
+      gen_aexpr table globals ((name, d) :: env) body (d + 1)
 
-and gen_fcexpr check_heap table globals env cexpr d =
+and gen_fcexpr table globals env cexpr d =
   match cexpr with
   | CImm imm -> gen_immexpr globals env imm Reg.a0
   | CBinop (op, left, right) -> gen_cbinop globals env op left right
-  | CIf (c, t, e_expr) -> gen_cif check_heap table globals env c t e_expr d
-  | CPartialApply (label, args) -> gen_cpartial check_heap table globals env label args
+  | CIf (c, t, e_expr) -> gen_cif table globals env c t e_expr d
+  | CPartialApply (label, args) -> gen_cpartial table globals env label args
   | CCall (label, args) -> gen_ccall table globals env label args
   | CApply (f, x) -> gen_capply table globals env f x
 and gen_ccall table globals env label args =
@@ -286,15 +286,15 @@ and gen_ccall table globals env label args =
             return ()
          | None -> fail ("unknown label: " ^ label)))
 
-and gen_cif check_heap table globals env c t_expr e_expr d =
+and gen_cif table globals env c t_expr e_expr d =
   let* label_else = fresh_label in
   let* label_end = fresh_label in
   let* () = gen_immexpr globals env c Reg.t0 in
   let* () = beqz Reg.t0 label_else in
-  let* () = gen_aexpr check_heap table globals env t_expr d in
+  let* () = gen_aexpr table globals env t_expr d in
   let* () = j label_end in
   let* () = emit_label label_else in
-  let* () = gen_aexpr check_heap table globals env e_expr d in
+  let* () = gen_aexpr table globals env e_expr d in
   let* () = emit_label label_end in
   return ()
 
@@ -324,7 +324,7 @@ and gen_capply table globals env f x =
     let* () = call "ml_apply" in
     return ()
 
-and gen_cpartial check_heap table globals env label args =
+and gen_cpartial table globals env label args =
   (match find_arity table label with
    | Error m -> fail m
    | Ok arity ->
@@ -340,7 +340,7 @@ and gen_cpartial check_heap table globals env label args =
         let size = align16 (16 + (8 * k)) in
         let* () = mv Reg.a0 Reg.s10 in
         let* () = addi Reg.t3 Reg.s10 size in
-        let* () = if check_heap then blt Reg.s11 Reg.t3 "ml_oom" else return () in
+        let* () = blt Reg.s11 Reg.t3 "ml_oom" in
         let* () = mv Reg.s10 Reg.t3 in
         let code_sym = function_name label in
         let* () = la Reg.t0 code_sym in
@@ -357,7 +357,7 @@ and gen_cpartial check_heap table globals env label args =
         store_captures 0 args))
 ;;
 
-let gen_function check_heap table globals (decl : code_decl) : unit StateResult.t =
+let gen_function table globals (decl : code_decl) : unit StateResult.t =
   let frame = analyze decl in
   let mangled = function_name decl.label in
   let* () = emit_directive (Globl mangled) in
@@ -391,7 +391,7 @@ let gen_function check_heap table globals (decl : code_decl) : unit StateResult.
   let* () = store_params Reg.arg_regs frame.param_slots in
   let env = frame.param_slots in
   let num_params = List.length decl.parameters in
-  let* () = gen_aexpr check_heap table globals env decl.body num_params in
+  let* () = gen_aexpr table globals env decl.body num_params in
   (* Epilogue *)
   let* () =
     if frame.needs_ra
@@ -411,7 +411,7 @@ let gen_function check_heap table globals (decl : code_decl) : unit StateResult.
   let* () = ret in
   return ();;
 
-let gen_f_main check_heap table globals bindings : unit StateResult.t =
+let gen_f_main table globals bindings : unit StateResult.t =
   let max_slots = List.fold_left (fun acc b -> max acc (count_alet b.body)) 0 bindings in
   let needs_ra = List.exists (fun b -> has_call b.body) bindings in
   let frame_size = align16 ((8 * max_slots) + if needs_ra then 8 else 0) in
@@ -434,7 +434,7 @@ let gen_f_main check_heap table globals bindings : unit StateResult.t =
   let rec gen_all = function
     | [] -> return ()
     | { name; body } :: rest ->
-      let* () = gen_aexpr check_heap table globals [] body 0 in
+      let* () = gen_aexpr table globals [] body 0 in
       let* () = la Reg.t2 (global_name name) in
       let* () = sd Reg.a0 Reg.t2 0 in
       gen_all rest
@@ -457,7 +457,7 @@ let gen_f_main check_heap table globals bindings : unit StateResult.t =
 
 (* ---------- Main entry ---------- *)
 
-let generate ?(check_heap = false) program =
+let generate program =
   match build_arities program with
   | Error e -> Error e
   | Ok table ->
@@ -471,11 +471,11 @@ let generate ?(check_heap = false) program =
           match funcs with
           | [] -> return ()
           | d :: rest ->
-            let* () = gen_function check_heap table globals d in
+            let* () = gen_function table globals d in
             gen_functions rest
         in
         let* () = gen_functions program.functions in
-        let* () = gen_f_main check_heap table globals program.bindings in
+        let* () = gen_f_main table globals program.bindings in
         (* Emit .bss for globals *)
         let* items = flush in
         let asm = Asm_printer.print_items items in

@@ -150,7 +150,6 @@ module Cli = struct
     { parser : parser
     ; glued_keywords : bool
     ; stop_after : stop_after
-    ; check_heap : bool
     ; output : string option
     ; input : string option
     }
@@ -159,7 +158,6 @@ module Cli = struct
     { parser = Topdown
     ; glued_keywords = false
     ; stop_after = Riscv
-    ; check_heap = false
     ; output = None
     ; input = None
     }
@@ -170,7 +168,6 @@ module Cli = struct
     print_endline "  -parsing topdown|menhir  Select parser (default: topdown)";
     print_endline "  --glued-keywords        Allow keywords inside words (topdown only)";
     print_endline "  --stop-after parsing|anf|riscv  Stop after stage (default: riscv)";
-    print_endline "  --check-heap            Emit heap limit checks";
     print_endline "  -o FILE                 Output file (- for stdout, default: stdout)";
     print_endline "  -h, --help              Show this help"
   ;;
@@ -201,7 +198,6 @@ module Cli = struct
          | "riscv" -> scan { acc with stop_after = Riscv } rest
          | _ -> Error ("unknown stage: " ^ stage ^ " (expected parsing, anf, or riscv)"))
       | [ "--stop-after" ] -> Error "missing value for --stop-after"
-      | "--check-heap" :: rest -> scan { acc with check_heap = true } rest
       | "-o" :: file :: rest -> scan { acc with output = Some file } rest
       | [ "-o" ] -> Error "missing value for -o"
       | "-" :: rest -> scan { acc with input = Some "-" } rest
@@ -248,13 +244,7 @@ module Cli = struct
                let closure = Closure.run ~globals:[ "print_int" ] anf in
                match Lambda_lifting.run closure with
                | Error msg -> Error msg
-               | Ok lifted ->
-                 let asm =
-                   Codegen.generate ~check_heap:opts.check_heap lifted
-                 in
-                 (match asm with
-                  | Error msg -> Error msg
-                  | Ok asm -> Ok asm))))
+               | Ok lifted -> Codegen.generate lifted)))
   ;;
 end
 

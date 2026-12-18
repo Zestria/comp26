@@ -6,7 +6,6 @@ Help does not require an input file, even if other options would conflict.
     -parsing topdown|menhir  Select parser (default: topdown)
     --glued-keywords        Allow keywords inside words (topdown only)
     --stop-after parsing|anf|riscv  Stop after stage (default: riscv)
-    --check-heap            Emit heap limit checks
     -o FILE                 Output file (- for stdout, default: stdout)
     -h, --help              Show this help
   $ ../compiler.exe -h > short-help.txt

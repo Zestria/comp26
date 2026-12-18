@@ -147,6 +147,10 @@ ml_apply:
   .globl _start
   .balign 4
 _start:
+  .option push
+  .option norelax
+  la gp, __global_pointer$
+  .option pop
   li a0, 0
   li a1, 1073741824
   li a2, 3
@@ -159,7 +163,6 @@ _start:
   mv s10, a0
   li t0, 1073741824
   add s11, s10, t0
-  la gp, __global_pointer$
   call f_main
   li a0, 0
   li a7, 94
