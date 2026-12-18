@@ -2,6 +2,7 @@
  (name MLate_backend)
  (public_name MLate.backend)
  (modules asm asm_printer emit runtime codegen)
+ (private_modules asm asm_printer emit runtime)
  (libraries MLate_middleend MLate_frontend)
  (flags
   (:standard -warn-error +a -warn-error -42)))

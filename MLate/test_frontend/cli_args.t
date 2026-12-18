@@ -99,6 +99,9 @@ After --, arguments are filenames rather than options.
   $ echo 'let x=1' > --help
   $ ../compiler.exe --stop-after parsing -- --help
   Parsed 1 top-level bindings
+  $ cp input.ml help
+  $ ../compiler.exe --stop-after parsing -- help
+  Parsed 1 top-level bindings
   $ ../compiler.exe --
   missing input file
   [2]

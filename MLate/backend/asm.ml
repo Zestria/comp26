@@ -9,11 +9,8 @@
 (** Типизированный AST ассемблера RISC-V 64. *)
 
 type reg =
-  | Zero
   | Ra
   | Sp
-  | Gp
-  | Tp
   | T0
   | T1
   | T2
@@ -21,26 +18,10 @@ type reg =
   | T4
   | T5
   | T6
-  | S0
-  | S1
-  | S2
-  | S3
-  | S4
-  | S5
-  | S6
-  | S7
-  | S8
-  | S9
   | S10
   | S11
   | A0
   | A1
-  | A2
-  | A3
-  | A4
-  | A5
-  | A6
-  | A7
 
 let fits12 x = x >= -2048 && x <= 2047
 
@@ -64,16 +45,8 @@ type instr =
   | Slt of reg * reg * reg
   | Ld of reg * addr
   | Sd of reg * addr
-  | Sb of reg * addr
-  | Beq of reg * reg * string
   | Blt of reg * reg * string
-  | Bge of reg * reg * string
   | Beqz of reg * string
-  | Bnez of reg * string
-  | Bltz of reg * string
-  | Bgez of reg * string
-  | Bgtz of reg * string
-  | Blez of reg * string
   | J of string
   | Call of string
   | Ret

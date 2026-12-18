@@ -14,7 +14,6 @@ open Lifted_ast
 open Asm
 open Emit
 open Emit.StateResult
-open Runtime
 
 (* ---------- Helpers ---------- *)
 
@@ -93,8 +92,6 @@ and count_alet_cexpr = function
   | CApply _ -> 0
 ;;
 
-let count_alet body = count_alet_aexpr body
-
 let rec has_call_c = function
   | CImm _ | CBinop _ | CPartialApply _ -> false
   | CCall _ -> true
@@ -106,12 +103,10 @@ and has_call_aexpr = function
   | ALet (_, rhs, body) -> has_call_c rhs || has_call_aexpr body
 ;;
 
-let has_call body = has_call_aexpr body
-
 let analyze decl =
   let num_params = List.length decl.parameters in
-  let slots = num_params + count_alet decl.body in
-  let needs_ra = has_call decl.body in
+  let slots = num_params + count_alet_aexpr decl.body in
+  let needs_ra = has_call_aexpr decl.body in
   let frame_size = align16 ((8 * slots) + if needs_ra then 8 else 0) in
   { param_slots = List.mapi (fun i n -> n, i) decl.parameters
   ; slots_needed = slots
@@ -135,7 +130,7 @@ let resolve env globals name =
 
 (* ---------- Codegen ---------- *)
 
-let rec gen_immexpr globals env imm rd =
+let gen_immexpr globals env imm rd =
   match imm with
   | IInt n ->
     let* () = li64 rd (Int64.of_int n) in
@@ -155,7 +150,7 @@ let rec gen_immexpr globals env imm rd =
      | Error e -> fail e)
 ;;
 
-let rec gen_cbinop globals env op left right =
+let gen_cbinop globals env op left right =
   let* () = gen_immexpr globals env left Reg.t0 in
   match op with
   | Ast.Plus ->
@@ -202,7 +197,7 @@ and gen_fcexpr table globals env cexpr d =
   | CIf (c, t, e_expr) -> gen_cif table globals env c t e_expr d
   | CPartialApply (label, args) -> gen_cpartial table globals env label args
   | CCall (label, args) -> gen_ccall table globals env label args d
-  | CApply (f, x) -> gen_capply table globals env f x
+  | CApply (f, x) -> gen_capply globals env f x
 and gen_ccall table globals env label args d =
   (match find_arity table label with
    | Error m -> fail m
@@ -236,7 +231,7 @@ and gen_cif table globals env c t_expr e_expr d =
   let* () = emit_label label_end in
   return ()
 
-and gen_capply table globals env f x =
+and gen_capply globals env f x =
   match f with
   | IVar name ->
     (match resolve env globals name with
@@ -347,8 +342,8 @@ let gen_function table globals (decl : code_decl) : unit StateResult.t =
   return ();;
 
 let gen_f_main table globals bindings : unit StateResult.t =
-  let max_slots = List.fold_left (fun acc b -> max acc (count_alet b.body)) 0 bindings in
-  let needs_ra = List.exists (fun b -> has_call b.body) bindings in
+  let max_slots = List.fold_left (fun acc b -> max acc (count_alet_aexpr b.body)) 0 bindings in
+  let needs_ra = List.exists (fun b -> has_call_aexpr b.body) bindings in
   let frame_size = align16 ((8 * max_slots) + if needs_ra then 8 else 0) in
   let mangled = "f_main" in
   let* () = emit_directive (Globl mangled) in
