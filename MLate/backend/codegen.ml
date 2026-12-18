@@ -51,9 +51,9 @@ let build_arities program =
       let arity = List.length parameters in
       if List.mem_assoc label acc
       then Error (Printf.sprintf "duplicate function label: %s" label)
-      else if arity < 1 || arity > 8
+      else if arity < 1
       then Error (Printf.sprintf "unsupported arity %d for %s" arity label)
-      else Result.bind (build acc rest) (fun acc -> Ok ((label, arity) :: acc))
+      else build ((label, arity) :: acc) rest
   in
   build [] program.functions
 ;;
@@ -70,69 +70,11 @@ let find_arity table label =
 let check_bindings program =
   let rec check seen = function
     | [] -> Ok ()
-    | { name } :: rest ->
-      if List.mem name seen
-      then Error (Printf.sprintf "duplicate binding name: %s" name)
-      else check (name :: seen) rest
+    | { name } :: _ when List.mem name seen ->
+      Error (Printf.sprintf "duplicate binding name: %s" name)
+    | { name } :: rest -> check (name :: seen) rest
   in
   check [] program.bindings
-;;
-
-let rec check_cexpr table = function
-  | CImm _ -> Ok ()
-  | CBinop (_, l, r) ->
-    Result.bind (check_immexpr table l) (fun () -> check_immexpr table r)
-  | CIf (c, t, e) ->
-    Result.bind (check_immexpr table c) (fun () ->
-      Result.bind (check_aexpr table t) (fun () -> check_aexpr table e))
-  | CPartialApply (label, args) ->
-    Result.bind (find_arity table label) (fun arity ->
-      if List.length args <> arity - 1
-      then
-        Error
-          (Printf.sprintf
-             "CPartialApply %s: expected %d args, got %d"
-             label
-             (arity - 1)
-             (List.length args))
-      else Ok ())
-  | CCall (label, args) ->
-    Result.bind (find_arity table label) (fun arity ->
-      if List.length args <> arity
-      then
-        Error
-          (Printf.sprintf
-             "CCall %s: expected %d args, got %d"
-             label
-             arity
-             (List.length args))
-      else Ok ())
-  | CApply (f, x) -> Result.bind (check_immexpr table f) (fun () -> check_immexpr table x)
-
-and check_immexpr _ = function
-  | IInt _ -> Ok ()
-  | IVar _ -> Ok ()
-
-and check_aexpr table = function
-  | ACExpr c -> check_cexpr table c
-  | ALet (_, rhs, body) ->
-    Result.bind (check_cexpr table rhs) (fun () -> check_aexpr table body)
-;;
-
-let check_program program table =
-  Result.bind (check_bindings program) (fun () ->
-    let rec check_all_funcs (funcs : code_decl list) : (unit, string) Result.t =
-      match funcs with
-      | [] -> Ok ()
-      | d :: rest -> Result.bind (check_aexpr table d.body) (fun () -> check_all_funcs rest)
-    in
-    let rec check_all_bindings (bindings : binding list) : (unit, string) Result.t =
-      match bindings with
-      | [] -> Ok ()
-      | b :: rest -> Result.bind (check_aexpr table b.body) (fun () -> check_all_bindings rest)
-    in
-    Result.bind (check_all_funcs program.functions) (fun () ->
-      check_all_bindings program.bindings))
 ;;
 
 (* ---------- Frame ---------- *)
@@ -147,7 +89,7 @@ and count_alet_cexpr = function
   | CBinop _ -> 0
   | CIf (_, t, e) -> max (count_alet_aexpr t) (count_alet_aexpr e)
   | CPartialApply _ -> 0
-  | CCall _ -> 0
+  | CCall (_, args) -> max 0 (List.length args - 1) (* outgoing captures *)
   | CApply _ -> 0
 ;;
 
@@ -259,32 +201,28 @@ and gen_fcexpr table globals env cexpr d =
   | CBinop (op, left, right) -> gen_cbinop globals env op left right
   | CIf (c, t, e_expr) -> gen_cif table globals env c t e_expr d
   | CPartialApply (label, args) -> gen_cpartial table globals env label args
-  | CCall (label, args) -> gen_ccall table globals env label args
+  | CCall (label, args) -> gen_ccall table globals env label args d
   | CApply (f, x) -> gen_capply table globals env f x
-and gen_ccall table globals env label args =
+and gen_ccall table globals env label args d =
   (match find_arity table label with
    | Error m -> fail m
    | Ok arity ->
       if List.length args <> arity
       then fail (Printf.sprintf "CCall %s: expected %d args, got %d" label arity (List.length args))
       else
-        let rec load_args regs args =
-          match args, regs with
-          | [], _ -> return ()
-          | arg :: rest, reg :: regs' ->
-            let* () = gen_immexpr globals env arg reg in
-            load_args regs' rest
-          | _, [] -> fail "too many arguments"
+        (* The last argument goes in a0. Earlier arguments form the environment
+           in the caller's free frame slots, starting at slot d. *)
+        let rec load_args i = function
+          | [] -> fail "missing argument"
+          | [ arg ] -> gen_immexpr globals env arg Reg.a0
+          | arg :: rest ->
+            let* () = gen_immexpr globals env arg Reg.t0 in
+            let* () = sd Reg.t0 Reg.a1 (8 * i) in
+            load_args (i + 1) rest
         in
-        let* () = load_args Reg.arg_regs args in
-        (match List.assoc_opt label table with
-         | Some _ ->
-            let* () = call (function_name label) in
-            return ()
-         | None when label = "print_int" ->
-            let* () = call "print_int" in
-            return ()
-         | None -> fail ("unknown label: " ^ label)))
+        let* () = if arity > 1 then addi Reg.a1 Reg.sp (8 * d) else return () in
+        let* () = load_args 0 args in
+        call (if List.mem_assoc label table then function_name label else "print_int"))
 
 and gen_cif table globals env c t_expr e_expr d =
   let* label_else = fresh_label in
@@ -337,7 +275,7 @@ and gen_cpartial table globals env label args =
         let* () = la Reg.a0 "closure_print_int" in
         return ())
       else (
-        let size = align16 (16 + (8 * k)) in
+        let size = align16 (8 + (8 * k)) in
         let* () = mv Reg.a0 Reg.s10 in
         let* () = addi Reg.t3 Reg.s10 size in
         let* () = blt Reg.s11 Reg.t3 "ml_oom" in
@@ -345,13 +283,11 @@ and gen_cpartial table globals env label args =
         let code_sym = function_name label in
         let* () = la Reg.t0 code_sym in
         let* () = sd Reg.t0 Reg.a0 0 in
-        let* () = li64 Reg.t0 (Int64.of_int k) in
-        let* () = sd Reg.t0 Reg.a0 8 in
         let rec store_captures i = function
           | [] -> return ()
           | arg :: rest ->
             let* () = gen_immexpr globals env arg Reg.t0 in
-            let* () = sd Reg.t0 Reg.a0 (16 + (8 * i)) in
+            let* () = sd Reg.t0 Reg.a0 (8 + (8 * i)) in
             store_captures (i + 1) rest
         in
         store_captures 0 args))
@@ -379,16 +315,15 @@ let gen_function table globals (decl : code_decl) : unit StateResult.t =
     else return ()
   in
   (* Store parameters *)
-  let rec store_params regs = function
+  let rec store_params = function
     | [] -> return ()
+    | [ _, slot ] -> sd Reg.a0 Reg.sp (slot * 8)
     | (_, slot) :: rest ->
-      (match regs with
-       | [] -> fail "too many parameters"
-       | reg :: regs' ->
-         let* () = sd reg Reg.sp (slot * 8) in
-         store_params regs' rest)
+      let* () = ld Reg.t0 Reg.a1 (slot * 8) in
+      let* () = sd Reg.t0 Reg.sp (slot * 8) in
+      store_params rest
   in
-  let* () = store_params Reg.arg_regs frame.param_slots in
+  let* () = store_params frame.param_slots in
   let env = frame.param_slots in
   let num_params = List.length decl.parameters in
   let* () = gen_aexpr table globals env decl.body num_params in
@@ -462,34 +397,27 @@ let generate program =
   | Error e -> Error e
   | Ok table ->
     let globals = List.map (fun b -> b.name) program.bindings in
-    match check_program program table with
+    match check_bindings program with
     | Error e -> Error e
     | Ok () ->
       let computation =
         let* () = emit_directive Text in
-        let rec gen_functions (funcs : code_decl list) : unit StateResult.t =
-          match funcs with
-          | [] -> return ()
-          | d :: rest ->
-            let* () = gen_function table globals d in
-            gen_functions rest
-        in
-        let* () = gen_functions program.functions in
+        let* () = iter_m (gen_function table globals) program.functions in
         let* () = gen_f_main table globals program.bindings in
         (* Emit .bss for globals *)
         let* items = flush in
         let asm = Asm_printer.print_items items in
         let bss =
-          if globals = []
-          then ""
-          else
+          match globals with
+          | [] -> ""
+          | _ ->
             Printf.sprintf
               "\n.bss\n.balign 8\n%s"
               (String.concat
                  "\n"
                  (List.map (fun name -> global_name name ^ ": .skip 8") globals))
         in
-        return (Runtime.text ^ "\n" ^ asm ^ bss ^ "\n")
+        return (Runtime.text items ^ "\n" ^ asm ^ bss ^ "\n")
       in
       match Emit.StateResult.run Emit.initial_state computation with
       | Ok (out, _) -> Ok out

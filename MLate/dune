@@ -1,7 +1,6 @@
 (cram
  (package MLate)
  (applies_to NewGVNtricky)
- (enabled_if %{bin-available:opt-18})
  (deps NewGVNtricky.ll))
 
 (executable
@@ -9,6 +8,6 @@
  (package MLate)
  (name compiler)
  (modules compiler)
- (libraries MLate_frontend MLate_middleend MLate_backend)
+ (libraries MLate.LL MLate_frontend MLate_middleend MLate_backend)
  (instrumentation
   (backend bisect_ppx_ng)))

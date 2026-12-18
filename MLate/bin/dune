@@ -11,3 +11,7 @@
   )
  (instrumentation
   (backend bisect_ppx_ng)))
+
+(cram
+ (package MLate)
+ (deps ../compiler.exe runtime.c))

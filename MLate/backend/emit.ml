@@ -91,7 +91,6 @@ module Reg = struct
   let a5 = A5
   let a6 = A6
   let a7 = A7
-  let arg_regs = [ A0; A1; A2; A3; A4; A5; A6; A7 ]
 end
 
 let li64 rd (imm : int64) = emit_instr (Li (rd, imm))

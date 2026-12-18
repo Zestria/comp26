@@ -8,9 +8,8 @@
 
 (** Текстовый рантайм: готовый ассемблер, вставляется в начало вывода. *)
 
-let text =
+let oom =
   {|
-  .text
   .balign 4
 ml_oom:
   li a0, 2
@@ -25,7 +24,11 @@ ml_oom:
 ml_oom_msg:
   .ascii "not enough memory on heap\n"
 ml_oom_msg_end:
+|}
+;;
 
+let print_int =
+  {|
   .balign 4
 print_int:
   addi sp, sp, -32
@@ -58,99 +61,23 @@ print_int:
   li a0, 0
   addi sp, sp, 32
   ret
+|}
+;;
 
+let apply =
+  {|
   .balign 4
 ml_apply:
   mv t0, a0
-  mv t4, a1
-  ld t6, 0(t0)
-  ld t1, 8(t0)
-  beqz t1, .Lap0
-  li t5, 1
-  beq t1, t5, .Lap1
-  li t5, 2
-  beq t1, t5, .Lap2
-  li t5, 3
-  beq t1, t5, .Lap3
-  li t5, 4
-  beq t1, t5, .Lap4
-  li t5, 5
-  beq t1, t5, .Lap5
-  li t5, 6
-  beq t1, t5, .Lap6
-  li t5, 7
-  beq t1, t5, .Lap7
-  li a0, 2
-  li a7, 94
-  ecall
+  mv a0, a1
+  addi a1, t0, 8
+  ld t0, 0(t0)
+  jr t0
+|}
+;;
 
-.Lap0:
-  mv a0, t4
-  jr t6
-
-.Lap1:
-  ld a0, 16(t0)
-  mv a1, t4
-  jr t6
-
-.Lap2:
-  ld a0, 16(t0)
-  ld a1, 24(t0)
-  mv a2, t4
-  jr t6
-
-.Lap3:
-  ld a0, 16(t0)
-  ld a1, 24(t0)
-  ld a2, 32(t0)
-  mv a3, t4
-  jr t6
-
-.Lap4:
-  ld a0, 16(t0)
-  ld a1, 24(t0)
-  ld a2, 32(t0)
-  ld a3, 40(t0)
-  mv a4, t4
-  jr t6
-
-.Lap5:
-  ld a0, 16(t0)
-  ld a1, 24(t0)
-  ld a2, 32(t0)
-  ld a3, 40(t0)
-  ld a4, 48(t0)
-  mv a5, t4
-  jr t6
-
-.Lap6:
-  ld a0, 16(t0)
-  ld a1, 24(t0)
-  ld a2, 32(t0)
-  ld a3, 40(t0)
-  ld a4, 48(t0)
-  ld a5, 56(t0)
-  mv a6, t4
-  jr t6
-
-.Lap7:
-  ld a0, 16(t0)
-  ld a1, 24(t0)
-  ld a2, 32(t0)
-  ld a3, 40(t0)
-  ld a4, 48(t0)
-  ld a5, 56(t0)
-  ld a6, 64(t0)
-  mv a7, t4
-  jr t6
-
-  .globl _start
-  .balign 4
-_start:
-  .option push
-  .option norelax
-  la gp, __global_pointer$
-  .option pop
+let heap_init =
+  {|
   li a0, 0
   li a1, 1073741824
   li a2, 3
@@ -163,14 +90,47 @@ _start:
   mv s10, a0
   li t0, 1073741824
   add s11, s10, t0
-  call f_main
-  li a0, 0
-  li a7, 94
-  ecall
+|}
+;;
 
+let closure_print_int =
+  {|
   .data
   .balign 16
 closure_print_int:
-  .quad print_int, 0
+  .quad print_int
 |}
+;;
+
+let text items =
+  let open Asm in
+  let uses label =
+    List.exists
+      (function
+        | Instr (Call name | La (_, name) | Blt (_, _, name)) -> name = label
+        | _ -> false)
+      items
+  in
+  let heap = uses "ml_oom" in
+  let closure = uses "closure_print_int" in
+  Printf.sprintf
+    {|  .text
+%s%s%s
+  .globl _start
+  .balign 4
+_start:
+  .option push
+  .option norelax
+  la gp, __global_pointer$
+  .option pop
+%s  call f_main
+  li a0, 0
+  li a7, 94
+  ecall
+%s|}
+    (if heap then oom else "")
+    (if closure || uses "print_int" then print_int else "")
+    (if uses "ml_apply" then apply else "")
+    (if heap then heap_init else "")
+    (if closure then closure_print_int else "")
 ;;
